@@ -13,3 +13,26 @@ venv/
 # Python cache
 __pycache__/
 *.pyc
+
+# Student photos and uploaded files
+student_photos/
+uploads/
+
+# Node.js dependencies
+node_modules/
+miniapp/frontend/node_modules/
+
+# Build output
+dist/
+build/
+miniapp/frontend/dist/
+
+# Python cache and environments
+miniapp/backend/__pycache__/
+miniapp/backend/.venv/
+
+# Logs
+*.log
+
+# Local student workbook backups
+students-backup-*.xlsx

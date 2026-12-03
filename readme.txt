@@ -6,7 +6,8 @@ A Python-powered Telegram bot for student registration and record management. It
 
 ### Student Registration
 - Welcome message and step-by-step registration.
-- Collects full name, phone number, and current address.
+- Collects full name, phone number, current address, and a profile photo.
+- Embeds profile photos in the Excel workbook.
 - Validates submitted information.
 - Requests confirmation before saving.
 - Automatically generates a Student ID.
@@ -34,6 +35,8 @@ Student data is stored in `students.xlsx`.
 | Registration Date | Date and time of registration |
 | Telegram User ID | Telegram account ID |
 | Telegram Chat ID | Chat ID used for announcements |
+| Telegram Username | Telegram username, if available |
+| Profile Photo | Embedded profile photo |
 
 The bot creates the workbook automatically if it does not exist. It also adds missing Telegram columns to a compatible existing workbook without intentionally deleting existing student records.
 
@@ -100,20 +103,13 @@ Activate it:
 
 If PowerShell cannot find `py`, use `python` after ensuring Python is installed correctly.
 
-### 4. Create `requirements.txt`
+### 4. Install the project dependencies
 
-Add the following dependencies:
-
-```text
-python-telegram-bot>=20.0,<23.0
-openpyxl>=3.1.0
-python-dotenv>=1.0.0
-```
-
-Install them:
+The project already includes a `requirements.txt` file. Install its dependencies:
 
 ```powershell
 python -m pip install -r requirements.txt
+python bot.py
 ```
 
 ## Configure the Bot
@@ -182,8 +178,9 @@ The bot will welcome the student and begin registration.
 1. Enter your full name.
 2. Enter your phone number.
 3. Enter your current address.
-4. Review your information.
-5. Reply `YES` to save or `NO` to cancel.
+4. Send a profile photo using Telegram's photo attachment.
+5. Review your information.
+6. Reply `YES` to save or `NO` to cancel.
 
 After successful registration, the bot displays the Student ID and saved details.
 
@@ -341,7 +338,7 @@ Check the broadcast report. Confirm that students have registered with the bot a
 - Search by full name is case-insensitive. If names are duplicated, use Student ID for editing or deleting.
 - Excel is suitable for a small registration system but does not provide robust concurrent database access.
 - The bot does not include automatic cloud backups.
-- Telegram usernames are not stored by this version.
+- Photos are embedded in the Excel workbook, which increases its file size.
 
 ## Future Improvements
 
