@@ -1,43 +1,136 @@
 
+import logging
 import os
+import uuid
+from datetime import datetime
+from io import BytesIO
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException, Header
+from dotenv import load_dotenv
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
-from openpyxl import load_workbook
+from PIL import Image, UnidentifiedImageError
 
 from auth import validate_telegram_init_data
+from supabase_db import (
+    supabase,
+    STORAGE_BUCKET,
+    count_students,
+    create_student,
+)
 
+
+# ---------------------------------------------------------
+# CONFIGURATION
+# ---------------------------------------------------------
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = Path(
-    os.getenv("DATA_DIR", str(PROJECT_ROOT))
-).expanduser().resolve()
-EXCEL_FILE = DATA_DIR / "students.xlsx"
+load_dotenv(PROJECT_ROOT / ".env", override=True)
+
+MAX_PHOTO_SIZE = 5 * 1024 * 1024
+
+ALLOWED_LANGUAGES = {"en", "am", "ti"}
+
+ALLOWED_IMAGE_FORMATS = {
+    "JPEG": (".jpg", "image/jpeg"),
+    "PNG": (".png", "image/png"),
+    "WEBP": (".webp", "image/webp"),
+}
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------
+# FASTAPI APPLICATION
+# ---------------------------------------------------------
 
 app = FastAPI(
     title="Gete Registration Mini App API",
     description="Backend API for the Gete Telegram Registration Mini App",
-    version="1.0.0",
+    version="2.0.0",
+)
+
+
+# ---------------------------------------------------------
+# CORS
+# ---------------------------------------------------------
+
+allowed_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+configured_origins = os.getenv(
+    "FRONTEND_URLS",
+    os.getenv("FRONTEND_URL", ""),
+)
+
+allowed_origins.extend(
+    origin.strip().rstrip("/")
+    for origin in configured_origins.split(",")
+    if origin.strip()
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=list(dict.fromkeys(allowed_origins)),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
+# ---------------------------------------------------------
+# SUPABASE HELPERS
+# ---------------------------------------------------------
+
+def find_telegram_student(telegram_id):
+    """Check whether this Telegram account is already registered."""
+
+    response = (
+        supabase.table("students")
+        .select("student_id")
+        .eq("telegram_user_id", int(telegram_id))
+        .limit(1)
+        .execute()
+    )
+
+    return bool(response.data)
+
+
+def delete_uploaded_photo(photo_path):
+    """Remove a photo if its corresponding database insert fails."""
+
+    if not photo_path:
+        return
+
+    try:
+        supabase.storage.from_(STORAGE_BUCKET).remove([photo_path])
+    except Exception:
+        logger.exception(
+            "Could not remove an unused Supabase photo: %s",
+            photo_path,
+        )
+
+
+# ---------------------------------------------------------
+# BASIC ENDPOINTS
+# ---------------------------------------------------------
+
 @app.get("/")
 def home():
     return {
         "message": "Gete Registration API",
         "status": "running",
+        "database": "Supabase",
     }
 
 
@@ -49,54 +142,49 @@ def health():
     }
 
 
+# Keep the old endpoint so existing frontend requests
+# do not break during the migration.
+
 @app.get("/api/workbook/status")
 def workbook_status():
-
-    if not EXCEL_FILE.exists():
-        raise HTTPException(
-            status_code=500,
-            detail="Student workbook was not found.",
-        )
-
     try:
-        workbook = load_workbook(EXCEL_FILE, data_only=True)
-
-        if "Students" not in workbook.sheetnames:
-            workbook.close()
-            raise HTTPException(
-                status_code=500,
-                detail="Students worksheet was not found.",
-            )
-
-        worksheet = workbook["Students"]
+        student_count = count_students()
 
         headers = [
-            cell.value
-            for cell in worksheet[1]
-            if cell.value is not None
+            "Student ID",
+            "Full Name",
+            "Phone Number",
+            "Current Address",
+            "Registration Date",
+            "Telegram User ID",
+            "Telegram Chat ID",
+            "Telegram Username",
+            "Profile Photo",
+            "Language",
         ]
 
-        result = {
-            "workbook": EXCEL_FILE.name,
-            "worksheet": worksheet.title,
+        return {
+            "workbook": "Supabase",
+            "worksheet": "students",
             "status": "connected",
-            "student_count": max(0, worksheet.max_row - 1),
+            "student_count": student_count,
             "column_count": len(headers),
             "headers": headers,
-            "embedded_image_count": len(worksheet._images),
+            "embedded_image_count": 0,
         }
 
-        workbook.close()
-        return result
-
-    except HTTPException:
-        raise
     except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Could not read workbook: {type(error).__name__}",
-        )
+        logger.exception("Supabase status check failed")
 
+        raise HTTPException(
+            status_code=503,
+            detail="The student database is currently unavailable.",
+        ) from error
+
+
+# ---------------------------------------------------------
+# TELEGRAM AUTHENTICATION
+# ---------------------------------------------------------
 
 @app.post("/api/auth/telegram")
 def telegram_login(
@@ -105,13 +193,213 @@ def telegram_login(
         alias="X-Telegram-Init-Data",
     ),
 ):
-    """
-    Authenticate a Mini App user using Telegram's signed initData.
-    """
-
     user = validate_telegram_init_data(init_data)
 
     return {
         "authenticated": True,
         "user": user,
+    }
+
+
+# ---------------------------------------------------------
+# STUDENT REGISTRATION
+# ---------------------------------------------------------
+
+@app.post("/api/students/register")
+async def register_student(
+    name: str = Form(...),
+    phone: str = Form(...),
+    address: str = Form(...),
+    language: str = Form("ti"),
+    photo: UploadFile | None = File(None),
+    init_data: str = Header(
+        default="",
+        alias="X-Telegram-Init-Data",
+    ),
+):
+    # 1. Verify Telegram identity.
+
+    telegram_user = validate_telegram_init_data(init_data)
+
+    telegram_id = int(telegram_user["id"])
+
+    # 2. Validate submitted information.
+
+    name = name.strip()
+    phone = phone.strip()
+    address = address.strip()
+    language = language.strip().lower()
+
+    if not name or len(name) > 150:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid full name.",
+        )
+
+    if not phone or len(phone) > 40:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid phone number.",
+        )
+
+    if not address or len(address) > 250:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid current address.",
+        )
+
+    if language not in ALLOWED_LANGUAGES:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported registration language.",
+        )
+
+    # 3. Check whether this Telegram account already exists.
+
+    try:
+        if find_telegram_student(telegram_id):
+            raise HTTPException(
+                status_code=409,
+                detail="This Telegram account is already registered.",
+            )
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        logger.exception("Could not check existing student registration")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not verify registration status. Please try again.",
+        ) from error
+
+    # 4. Read and validate the optional photo.
+
+    photo_bytes = None
+    photo_extension = None
+    photo_content_type = None
+
+    if photo and photo.filename:
+        photo_bytes = await photo.read(MAX_PHOTO_SIZE + 1)
+
+        if len(photo_bytes) > MAX_PHOTO_SIZE:
+            raise HTTPException(
+                status_code=413,
+                detail="Photo must be 5 MB or smaller.",
+            )
+
+        try:
+            image = Image.open(BytesIO(photo_bytes))
+            image.verify()
+
+            image_format = image.format
+
+            if image_format not in ALLOWED_IMAGE_FORMATS:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Upload a JPG, PNG, or WEBP photo.",
+                )
+
+            (
+                photo_extension,
+                photo_content_type,
+            ) = ALLOWED_IMAGE_FORMATS[image_format]
+
+        except HTTPException:
+            raise
+
+        except (
+            UnidentifiedImageError,
+            OSError,
+            ValueError,
+        ) as error:
+            raise HTTPException(
+                status_code=400,
+                detail="The uploaded photo is not a valid image.",
+            ) from error
+
+    # 5. Upload the photo to Supabase Storage, if provided.
+
+    uploaded_photo_path = None
+
+    if photo_bytes and photo_extension:
+        uploaded_photo_path = (
+            f"students/{telegram_id}/"
+            f"{uuid.uuid4().hex}{photo_extension}"
+        )
+
+        try:
+            supabase.storage.from_(STORAGE_BUCKET).upload(
+                uploaded_photo_path,
+                photo_bytes,
+                file_options={
+                    "content-type": photo_content_type,
+                    "upsert": "false",
+                },
+            )
+
+        except Exception as error:
+            logger.exception("Supabase photo upload failed")
+
+            raise HTTPException(
+                status_code=503,
+                detail="Could not upload your photo. Please try again.",
+            ) from error
+
+    # 6. Insert the registration into Supabase.
+
+    try:
+        registration_date = datetime.now(
+            ZoneInfo("Africa/Addis_Ababa")
+        ).isoformat()
+
+        student_data = {
+            "full_name": name,
+            "phone_number": phone,
+            "current_address": address,
+            "registration_date": registration_date,
+            "telegram_user_id": telegram_id,
+            "telegram_chat_id": telegram_id,
+            "telegram_username": telegram_user.get("username") or "",
+            "profile_photo": uploaded_photo_path,
+            "language": language,
+        }
+
+        created_student = create_student(student_data)
+
+    except Exception as error:
+        # Remove the uploaded photo if the database insert fails.
+
+        delete_uploaded_photo(uploaded_photo_path)
+
+        logger.exception("Supabase student registration failed")
+
+        # Handle a duplicate Telegram account caused by
+        # two simultaneous registration requests.
+
+        if "23505" in str(error):
+            raise HTTPException(
+                status_code=409,
+                detail="This Telegram account is already registered.",
+            ) from error
+
+        raise HTTPException(
+            status_code=500,
+            detail="Registration could not be saved. Please try again.",
+        ) from error
+
+    # 7. Return the same basic response structure expected
+    # by the existing React Mini App.
+
+    return {
+        "success": True,
+        "message": "Student registration submitted successfully.",
+        "student": {
+            "id": created_student["id"],
+            "name": created_student["name"],
+            "phone": created_student["phone"],
+            "address": created_student["address"],
+            "language": created_student["language"],
+        },
     }

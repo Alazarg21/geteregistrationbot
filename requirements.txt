@@ -5,3 +5,4 @@ Pillow>=9.0.0
 fastapi
 uvicorn[standard]
 python-multipart
+supabase>=2.0.0,<3.0.0

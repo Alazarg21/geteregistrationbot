@@ -1,16 +1,22 @@
 
 import os
 import re
-import shutil
 import logging
 import asyncio
 from datetime import datetime
 from pathlib import Path
+from io import BytesIO
 
 from dotenv import load_dotenv
-from openpyxl import Workbook, load_workbook
-from openpyxl.drawing.image import Image as ExcelImage
-from openpyxl.utils import get_column_letter
+from supabase_db import (
+    list_students,
+    get_student as db_get_student,
+    search_students,
+    update_student,
+    delete_student as db_delete_student,
+    get_all_student_rows,
+)
+from openpyxl import Workbook
 
 from telegram import (
     Update,
@@ -61,12 +67,6 @@ BASE_DIR = Path(__file__).resolve().parent
 
 load_dotenv(BASE_DIR / ".env", override=True)
 
-DATA_DIR = Path(
-    os.getenv("DATA_DIR", str(BASE_DIR))
-).expanduser().resolve()
-
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEB_APP_URL = os.getenv("WEB_APP_URL", "").strip()
 
@@ -100,14 +100,6 @@ except ValueError as exc:
     raise RuntimeError(
         "ADMIN_IDS must contain numeric Telegram user IDs."
     ) from exc
-
-
-# ---------------------------------------------------------
-# FILE CONFIGURATION
-# ---------------------------------------------------------
-
-EXCEL_FILE = DATA_DIR / "students.xlsx"
-PHOTO_DIR = DATA_DIR / "student_photos"
 
 
 BASE_HEADERS = [
@@ -165,91 +157,6 @@ async def private_chat_only(
         raise ApplicationHandlerStop
 
 
-# =========================================================
-# EXCEL HELPERS
-# =========================================================
-
-def header_map(sheet):
-    result = {}
-
-    for column in range(1, sheet.max_column + 1):
-        value = sheet.cell(1, column).value
-
-        if value is not None:
-            result[str(value).strip()] = column
-
-    return result
-
-
-def ensure_excel():
-    """
-    Create the workbook if missing.
-    Add missing Telegram columns without deleting existing records.
-    """
-
-    if not EXCEL_FILE.exists():
-
-        workbook = Workbook()
-        sheet = workbook.active
-        sheet.title = "Students"
-
-        sheet.append(HEADERS)
-        sheet.freeze_panes = "A2"
-        sheet.auto_filter.ref = sheet.dimensions
-
-        workbook.save(EXCEL_FILE)
-        workbook.close()
-
-        logger.info("Created Excel workbook.")
-
-        return
-
-    workbook = load_workbook(EXCEL_FILE)
-
-    try:
-        if "Students" in workbook.sheetnames:
-            sheet = workbook["Students"]
-        else:
-            sheet = workbook.active
-            sheet.title = "Students"
-
-        if sheet.cell(1, 1).value is None:
-
-            for column, header in enumerate(BASE_HEADERS, start=1):
-                sheet.cell(1, column, header)
-
-        elif str(sheet.cell(1, 1).value).strip() != "Student ID":
-
-            raise RuntimeError(
-                "Unexpected Excel headers. Back up and inspect students.xlsx."
-            )
-
-        mapping = header_map(sheet)
-
-        for header in BASE_HEADERS:
-            if header not in mapping:
-                raise RuntimeError(
-                    f"Required Excel header is missing: {header}"
-                )
-
-        changed = False
-
-        for header in TELEGRAM_HEADERS:
-            if header not in mapping:
-                column = sheet.max_column + 1
-                sheet.cell(1, column, header)
-                changed = True
-
-        sheet.freeze_panes = "A2"
-        sheet.auto_filter.ref = sheet.dimensions
-
-        if changed:
-            workbook.save(EXCEL_FILE)
-
-    finally:
-        workbook.close()
-
-
 def as_int(value):
     try:
         return int(value)
@@ -262,90 +169,27 @@ def as_int(value):
             return None
 
 
+# =========================================================
+# SUPABASE STUDENT READING
+# =========================================================
+
 def read_students():
-    ensure_excel()
-
-    workbook = load_workbook(
-        EXCEL_FILE,
-        read_only=True,
-        data_only=True,
-    )
-
     try:
-        sheet = workbook["Students"]
-        mapping = header_map(sheet)
-
-        students = []
-
-        for row_number in range(2, sheet.max_row + 1):
-
-            student_id = as_int(
-                sheet.cell(
-                    row_number,
-                    mapping["Student ID"],
-                ).value
-            )
-
-            if student_id is None:
-                continue
-
-            def cell(header):
-                column = mapping.get(header)
-
-                return (
-                    sheet.cell(row_number, column).value
-                    if column else None
-                )
-
-            language = str(
-                cell("Language") or "ti"
-            ).lower()
-
-            if language not in {"en", "am", "ti"}:
-                language = "ti"
-
-            photo_record = cell("Profile Photo")
-
-            students.append({
-                "id": student_id,
-                "name": str(cell("Full Name") or ""),
-                "phone": str(cell("Phone Number") or ""),
-                "address": str(cell("Current Address") or ""),
-                "date": str(cell("Registration Date") or ""),
-                "telegram_user_id": as_int(
-                    cell("Telegram User ID")
-                ),
-                "chat_id": as_int(
-                    cell("Telegram Chat ID")
-                ),
-                "telegram_username": str(
-                    cell("Telegram Username") or "Not set"
-                ),
-                "photo_status": (
-                    "Embedded in Excel"
-                    if photo_record == "Embedded in Excel"
-                    else "Photo path saved"
-                    if photo_record
-                    else "No photo"
-                ),
-                "language": language,
-            })
-
-        return students
-
-    finally:
-        workbook.close()
+        return list_students()
+    except Exception:
+        logger.exception("Unable to read students from Supabase")
+        raise
 
 
 def get_student(student_id):
-    return next(
-        (
-            student
-            for student in read_students()
-            if student["id"] == student_id
-        ),
-        None,
-    )
+    try:
+        return db_get_student(student_id)
+    except Exception:
+        logger.exception(
+            "Unable to retrieve student ID %s from Supabase",
+            student_id,
+        )
+        raise
 
 
 # =========================================================
@@ -675,31 +519,25 @@ async def search_command(
     if not await admin_only(update):
         return
 
-    query = " ".join(context.args).strip().casefold()
+    query = " ".join(context.args).strip()
 
     if not query:
         await update.effective_message.reply_text(
-            "Enter a search term.\n\n"
-            "Example:\n/search Mekelle"
+            "Enter a student name or Student ID.\n\n"
+            "Examples:\n"
+            "/search 12\n"
+            "/search Tesfay"
         )
         return
 
-    matches = []
-
-    for student in read_students():
-
-        searchable = (
-            f"{student['id']} "
-            f"{student['name']} "
-            f"{student['phone']} "
-            f"{student['address']} "
-            f"{student['date']} "
-            f"{student['telegram_username']} "
-            f"{student['language']}"
-        ).casefold()
-
-        if query in searchable:
-            matches.append(student)
+    try:
+        matches = search_students(query)
+    except Exception:
+        logger.exception("Unable to search students in Supabase")
+        await update.effective_message.reply_text(
+            "Search failed. Please try again."
+        )
+        return
 
     if not matches:
         await update.effective_message.reply_text(
@@ -725,48 +563,8 @@ async def search_command(
 # =========================================================
 
 def edit_student(student_id, field, value):
-    columns = {
-        "name": "Full Name",
-        "phone": "Phone Number",
-        "address": "Current Address",
-    }
-
-    if field not in columns:
-        return False
-
-    ensure_excel()
-
-    workbook = load_workbook(EXCEL_FILE)
-
-    try:
-        sheet = workbook["Students"]
-        mapping = header_map(sheet)
-
-        for row_number in range(2, sheet.max_row + 1):
-
-            current_id = as_int(
-                sheet.cell(
-                    row_number,
-                    mapping["Student ID"],
-                ).value
-            )
-
-            if current_id == student_id:
-
-                sheet.cell(
-                    row_number,
-                    mapping[columns[field]],
-                    value,
-                )
-
-                workbook.save(EXCEL_FILE)
-
-                return True
-
-        return False
-
-    finally:
-        workbook.close()
+    """Update a student in Supabase using their Student ID."""
+    return update_student(student_id, field, value)
 
 
 async def edit_command(
@@ -776,24 +574,47 @@ async def edit_command(
     if not await admin_only(update):
         return ConversationHandler.END
 
-    if not context.args or not context.args[0].isdigit():
-
+    query = " ".join(context.args).strip()
+    if not query:
         await update.effective_message.reply_text(
-            "Usage:\n/edit STUDENT_ID\n\n"
-            "Example:\n/edit 1"
-        )
-
-        return ConversationHandler.END
-
-    student_id = int(context.args[0])
-
-    student = get_student(student_id)
-
-    if not student:
-        await update.effective_message.reply_text(
-            "Student ID not found."
+            "Usage:\n"
+            "/edit STUDENT_ID\n"
+            "/edit STUDENT_NAME\n\n"
+            "Examples:\n"
+            "/edit 12\n"
+            "/edit Tesfay"
         )
         return ConversationHandler.END
+
+    try:
+        matches = search_students(query)
+    except Exception:
+        logger.exception("Unable to find student for editing")
+        await update.effective_message.reply_text(
+            "Unable to search students. Please try again."
+        )
+        return ConversationHandler.END
+
+    if not matches:
+        await update.effective_message.reply_text(
+            "No matching student found."
+        )
+        return ConversationHandler.END
+
+    if len(matches) > 1:
+        await update.effective_message.reply_text(
+            "Several students match that name.\n\n"
+            "Please select the correct Student ID and run:\n"
+            "/edit STUDENT_ID\n\n"
+            + "\n".join(
+                f"ID: {student['id']} | Name: {student['name']}"
+                for student in matches
+            )
+        )
+        return ConversationHandler.END
+
+    student = matches[0]
+    student_id = student["id"]
 
     context.user_data["edit_student_id"] = student_id
 
@@ -869,7 +690,7 @@ async def receive_edit_value(
     if not field or not student_id:
 
         await update.effective_message.reply_text(
-            "Edit session expired. Start again with /edit ID."
+            "Edit session expired. Start again with /edit STUDENT_ID or /edit NAME."
         )
 
         return ConversationHandler.END
@@ -904,7 +725,7 @@ async def receive_edit_value(
     except PermissionError:
 
         await update.effective_message.reply_text(
-            "Close students.xlsx in Excel, then try again."
+            "Database update failed. Please try again."
         )
 
         return ConversationHandler.END
@@ -914,7 +735,7 @@ async def receive_edit_value(
         logger.exception("Unable to update student")
 
         await update.effective_message.reply_text(
-            "The update failed. Please check the Excel file."
+            "The update failed. Please check the database connection."
         )
 
         return ConversationHandler.END
@@ -936,64 +757,8 @@ async def receive_edit_value(
 # =========================================================
 
 def remove_student(student_id):
-    ensure_excel()
-
-    workbook = load_workbook(EXCEL_FILE)
-
-    try:
-        sheet = workbook["Students"]
-        mapping = header_map(sheet)
-
-        target_row = None
-
-        for row_number in range(2, sheet.max_row + 1):
-
-            current_id = as_int(
-                sheet.cell(
-                    row_number,
-                    mapping["Student ID"],
-                ).value
-            )
-
-            if current_id == student_id:
-                target_row = row_number
-                break
-
-        if target_row is None:
-            return False
-
-        # Preserve other images and adjust their row positions.
-        remaining_images = []
-
-        for image in sheet._images:
-
-            origin = getattr(image.anchor, "_from", None)
-
-            if origin is None:
-                remaining_images.append(image)
-                continue
-
-            image_row = origin.row + 1
-
-            if image_row == target_row:
-                continue
-
-            if image_row > target_row:
-                origin.row -= 1
-
-            remaining_images.append(image)
-
-        sheet._images = remaining_images
-
-        sheet.delete_rows(target_row, 1)
-        sheet.auto_filter.ref = sheet.dimensions
-
-        workbook.save(EXCEL_FILE)
-
-        return True
-
-    finally:
-        workbook.close()
+    """Delete a student from Supabase using their Student ID."""
+    return db_delete_student(student_id)
 
 
 async def delete_command(
@@ -1003,46 +768,55 @@ async def delete_command(
     if not await admin_only(update):
         return
 
-    if not context.args or not context.args[0].isdigit():
-
+    query = " ".join(context.args).strip()
+    if not query:
         await update.effective_message.reply_text(
-            "Usage:\n/delete STUDENT_ID\n\n"
-            "Example:\n/delete 1"
+            "Usage:\n"
+            "/delete STUDENT_ID\n"
+            "/delete STUDENT_NAME\n\n"
+            "Examples:\n"
+            "/delete 12\n"
+            "/delete Tesfay"
         )
-
-        return
-
-    student_id = int(context.args[0])
-
-    student = get_student(student_id)
-
-    if not student:
-
-        await update.effective_message.reply_text(
-            "Student ID not found."
-        )
-
         return
 
     try:
-        deleted = remove_student(student_id)
-
-    except PermissionError:
-
+        matches = search_students(query)
+    except Exception:
+        logger.exception("Unable to find student for deletion")
         await update.effective_message.reply_text(
-            "Close students.xlsx in Excel, then try again."
+            "Unable to search students. Please try again."
         )
-
         return
 
-    except Exception:
-
-        logger.exception("Unable to delete student")
-
+    if not matches:
         await update.effective_message.reply_text(
-            "The deletion failed. Please check the Excel file."
+            "No matching student found."
         )
+        return
 
+    if len(matches) > 1:
+        await update.effective_message.reply_text(
+            "Several students match that name.\n\n"
+            "Please select the correct Student ID and run:\n"
+            "/delete STUDENT_ID\n\n"
+            + "\n".join(
+                f"ID: {student['id']} | Name: {student['name']}"
+                for student in matches
+            )
+        )
+        return
+
+    student = matches[0]
+    student_id = student["id"]
+
+    try:
+        deleted = remove_student(student_id)
+    except Exception:
+        logger.exception("Unable to delete student")
+        await update.effective_message.reply_text(
+            "The deletion failed. Please check the database connection."
+        )
         return
 
     await update.effective_message.reply_text(
@@ -1057,41 +831,69 @@ async def delete_command(
 # =========================================================
 
 async def send_export(message):
-    backup = BASE_DIR / (
+    filename = (
         "students_export_"
         + datetime.now().strftime("%Y%m%d_%H%M%S")
         + ".xlsx"
     )
 
+    workbook = None
+    output = None
+
     try:
-        ensure_excel()
+        rows = get_all_student_rows()
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Students"
+        sheet.append(HEADERS)
 
-        shutil.copy2(EXCEL_FILE, backup)
+        for row in rows:
+            values = {
+                "Student ID": row.get("student_id"),
+                "Full Name": row.get("full_name"),
+                "Phone Number": row.get("phone_number"),
+                "Current Address": row.get("current_address"),
+                "Registration Date": row.get("registration_date"),
+                "Telegram User ID": row.get("telegram_user_id"),
+                "Telegram Chat ID": row.get("telegram_chat_id"),
+                "Telegram Username": row.get("telegram_username"),
+                "Profile Photo": row.get("profile_photo"),
+                "Language": row.get("language"),
+            }
+            sheet.append([
+                values.get(header)
+                for header in HEADERS
+            ])
 
-        with backup.open("rb") as file:
+        sheet.freeze_panes = "A2"
+        sheet.auto_filter.ref = sheet.dimensions
 
-            await message.reply_document(
-                document=file,
-                filename=backup.name,
-                caption=(
-                    "ናይ ዳግማዊት አክሱም ጌቴሴማኒ "
-                    "ኣባል መመዝገቢ - Student Register"
-                ),
-            )
+        output = BytesIO()
+        workbook.save(output)
+        output.seek(0)
 
-    except Exception:
-
-        logger.exception("Unable to export Excel workbook")
-
-        await message.reply_text(
-            "Export failed. Check that students.xlsx exists "
-            "and is not locked."
+        await message.reply_document(
+            document=output,
+            filename=filename,
+            caption=(
+                "ናይ ዳግማዊት አክሱም ጌቴሴማኒ "
+                "ኣባል መመዝገቢ - Student Register"
+            ),
         )
-
+        logger.info(
+            "Excel export completed: %s student records",
+            len(rows),
+        )
+    except Exception:
+        logger.exception("Unable to export Supabase student records")
+        await message.reply_text(
+            "Export failed. Please check the Supabase database connection."
+        )
     finally:
-
-        if backup.exists():
-            backup.unlink()
+        if workbook is not None:
+            workbook.close()
+        if output is not None:
+            output.close()
 
 
 async def export_command(
@@ -1401,10 +1203,6 @@ async def error_handler(
 # =========================================================
 
 def main():
-
-    ensure_excel()
-    PHOTO_DIR.mkdir(parents=True, exist_ok=True)
-
     application = (
         Application.builder()
         .token(BOT_TOKEN)
@@ -1548,8 +1346,8 @@ def main():
     print("=" * 55)
     print("GETE REGISTRATION BOT")
     print("Mode: REACT MINI APP + ADMIN CONTROLS")
-    print(f"Excel: {EXCEL_FILE}")
-    print(f"Photos: {PHOTO_DIR}")
+    print("Student database: Supabase")
+    print("Student photos: Supabase Storage (Mini App registration)")
     print(f"Configured administrators: {len(ADMIN_IDS)}")
     print("Student Telegram registration: Disabled")
     print("React Mini App: Enabled")
