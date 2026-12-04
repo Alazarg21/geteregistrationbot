@@ -1,6 +1,5 @@
 
 import { useEffect, useState } from "react";
-import WebApp from "@twa-dev/sdk";
 
 export interface TelegramUser {
   id: string;
@@ -20,6 +19,20 @@ interface TelegramAccountProps {
   onAuthenticated?: (user: TelegramUser) => void;
 }
 
+interface TelegramWebApp {
+  ready: () => void;
+  expand: () => void;
+  initData: string;
+}
+
+declare global {
+  interface Window {
+    Telegram?: {
+      WebApp?: TelegramWebApp;
+    };
+  }
+}
+
 const API_URL =
   import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
@@ -35,24 +48,34 @@ export default function TelegramAccount({
 
     async function authenticate() {
       try {
-        WebApp.ready();
-        WebApp.expand();
+        const webApp = window.Telegram?.WebApp;
 
-        // Use Telegram's signed initData, not initDataUnsafe.
-        const initData = WebApp.initData;
-
-        if (!initData) {
+        if (!webApp) {
           throw new Error(
-            "Open this application through the Gete Telegram bot to sign in."
+            "Telegram Web App SDK is not loaded. Please reopen the app through the Gete bot."
           );
         }
 
-        const response = await fetch(`${API_URL}/api/auth/telegram`, {
-          method: "POST",
-          headers: {
-            "X-Telegram-Init-Data": initData,
-          },
-        });
+        webApp.ready();
+        webApp.expand();
+
+        const initData = webApp.initData;
+
+        if (!initData) {
+          throw new Error(
+            "Telegram initialization data is empty. Please open this application using the Gete Telegram bot."
+          );
+        }
+
+        const response = await fetch(
+          `${API_URL}/api/auth/telegram`,
+          {
+            method: "POST",
+            headers: {
+              "X-Telegram-Init-Data": initData,
+            },
+          }
+        );
 
         const result = await response.json();
 
@@ -71,8 +94,6 @@ export default function TelegramAccount({
         if (!cancelled) {
           setUser(data.user);
           setError("");
-
-          // Give the verified Telegram user to the parent App.
           onAuthenticated?.(data.user);
         }
       } catch (err) {
@@ -116,7 +137,10 @@ export default function TelegramAccount({
 
   if (!user) return null;
 
-  const fullName = [user.first_name, user.last_name]
+  const fullName = [
+    user.first_name,
+    user.last_name,
+  ]
     .filter(Boolean)
     .join(" ");
 
@@ -130,7 +154,9 @@ export default function TelegramAccount({
         <div>
           <strong>{fullName}</strong>
           <p>
-            {user.username ? `@${user.username}` : `ID: ${user.id}`}
+            {user.username
+              ? `@${user.username}`
+              : `ID: ${user.id}`}
           </p>
         </div>
       </div>
