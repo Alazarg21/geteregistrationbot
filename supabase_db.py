@@ -293,3 +293,24 @@ def get_all_student_rows():
     )
 
     return response.data or []
+
+# --------------------------------------------------
+# DOWNLOAD STUDENT PHOTO FROM SUPABASE STORAGE
+# --------------------------------------------------
+
+def download_student_photo(storage_path):
+    """Download a student's original photo from private Supabase Storage."""
+
+    if not storage_path:
+        return None
+
+    response = (
+        supabase.storage
+        .from_(STORAGE_BUCKET)
+        .download(storage_path)
+    )
+
+    if isinstance(response, bytes):
+        return response
+
+    return bytes(response)

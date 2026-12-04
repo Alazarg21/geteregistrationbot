@@ -15,8 +15,12 @@ from supabase_db import (
     update_student,
     delete_student as db_delete_student,
     get_all_student_rows,
+    download_student_photo,
 )
 from openpyxl import Workbook
+from openpyxl.drawing.image import Image as ExcelImage
+from openpyxl.utils import get_column_letter
+from PIL import Image as PILImage
 
 from telegram import (
     Update,
@@ -839,13 +843,24 @@ async def send_export(message):
 
     workbook = None
     output = None
+    photo_streams = []
 
     try:
         rows = get_all_student_rows()
         workbook = Workbook()
         sheet = workbook.active
         sheet.title = "Students"
-        sheet.append(HEADERS)
+        export_headers = [
+            "Profile Photo (Embedded)" if header == "Profile Photo" else header
+            for header in HEADERS
+        ]
+        sheet.append(export_headers)
+        photo_column = HEADERS.index("Profile Photo") + 1
+        photo_column_letter = get_column_letter(photo_column)
+        sheet.column_dimensions[photo_column_letter].width = 18
+        sheet.row_dimensions[1].height = 25
+        embedded_count = 0
+        failed_count = 0
 
         for row in rows:
             values = {
@@ -857,13 +872,46 @@ async def send_export(message):
                 "Telegram User ID": row.get("telegram_user_id"),
                 "Telegram Chat ID": row.get("telegram_chat_id"),
                 "Telegram Username": row.get("telegram_username"),
-                "Profile Photo": row.get("profile_photo"),
+                "Profile Photo": None,
                 "Language": row.get("language"),
             }
             sheet.append([
                 values.get(header)
                 for header in HEADERS
             ])
+            excel_row = sheet.max_row
+            storage_path = row.get("profile_photo")
+            if not storage_path:
+                continue
+
+            try:
+                photo_data = download_student_photo(storage_path)
+                if not photo_data:
+                    failed_count += 1
+                    sheet.cell(excel_row, photo_column, "Photo unavailable")
+                    continue
+
+                with PILImage.open(BytesIO(photo_data)) as source_image:
+                    photo = source_image.convert("RGBA")
+                    photo.thumbnail((96, 96))
+                    photo_stream = BytesIO()
+                    photo_streams.append(photo_stream)
+                    photo.save(photo_stream, format="PNG")
+
+                photo_stream.seek(0)
+                sheet.row_dimensions[excel_row].height = 75
+                sheet.add_image(
+                    ExcelImage(photo_stream),
+                    f"{photo_column_letter}{excel_row}",
+                )
+                embedded_count += 1
+            except Exception:
+                failed_count += 1
+                sheet.cell(excel_row, photo_column, "Photo unavailable")
+                logger.exception(
+                    "Unable to export photo for student ID %s",
+                    row.get("student_id"),
+                )
 
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
@@ -881,8 +929,13 @@ async def send_export(message):
             ),
         )
         logger.info(
-            "Excel export completed: %s student records",
+            (
+                "Excel export completed: %s student records, "
+                "%s photos embedded, %s photos unavailable"
+            ),
             len(rows),
+            embedded_count,
+            failed_count,
         )
     except Exception:
         logger.exception("Unable to export Supabase student records")
@@ -894,6 +947,8 @@ async def send_export(message):
             workbook.close()
         if output is not None:
             output.close()
+        for photo_stream in photo_streams:
+            photo_stream.close()
 
 
 async def export_command(
