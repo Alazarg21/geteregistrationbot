@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import TelegramAccount, {
   type TelegramUser,
 } from "./components/TelegramAccount";
-import WebApp from "@twa-dev/sdk";
 import {
   Home,
   UserRound,
@@ -221,17 +220,8 @@ function App() {
     [telegramUser?.first_name, telegramUser?.last_name]
       .filter(Boolean)
       .join(" ") ||
-    WebApp.initDataUnsafe?.user?.first_name ||
     "Student";
 
-  useEffect(() => {
-    try {
-      WebApp.ready();
-      WebApp.expand();
-    } catch {
-      // The app can also be previewed in a normal browser.
-    }
-  }, []);
 
   // Release old preview URLs when the selected photo changes.
   useEffect(() => {
@@ -274,7 +264,9 @@ function App() {
       return;
     }
 
-    if (!telegramUser || !WebApp.initData) {
+    const initData = window.Telegram?.WebApp?.initData;
+
+    if (!telegramUser || !initData) {
       setError(t.telegramRequired);
       return;
     }
@@ -299,7 +291,7 @@ function App() {
         {
           method: "POST",
           headers: {
-            "X-Telegram-Init-Data": WebApp.initData,
+            "X-Telegram-Init-Data": initData,
           },
           body: registrationData,
         }
