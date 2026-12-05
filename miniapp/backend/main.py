@@ -260,7 +260,10 @@ async def register_student(
         if find_telegram_student(telegram_id):
             raise HTTPException(
                 status_code=409,
-                detail="This Telegram account is already registered.",
+                detail=(
+                    "This Telegram account is already registered. "
+                    "Please contact the administrator for assistance."
+                ),
             )
 
     except HTTPException:
@@ -381,7 +384,10 @@ async def register_student(
         if "23505" in str(error):
             raise HTTPException(
                 status_code=409,
-                detail="This Telegram account is already registered.",
+                detail=(
+                    "This Telegram account is already registered. "
+                    "Please contact the administrator for assistance."
+                ),
             ) from error
 
         raise HTTPException(
