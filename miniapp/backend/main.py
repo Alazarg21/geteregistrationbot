@@ -56,6 +56,7 @@ app = FastAPI(
     title="Gete Registration Mini App API",
     description="Backend API for the Gete Telegram Registration Mini App",
     version="2.0.0",
+    telemetry={"logs": False},
 )
 
 
