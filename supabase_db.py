@@ -133,6 +133,32 @@ def get_student(student_id):
 
 
 # --------------------------------------------------
+# GET STUDENT BY TELEGRAM USER ID
+# --------------------------------------------------
+
+def get_student_by_telegram_id(telegram_user_id):
+    """Find the registered student linked to a Telegram account."""
+
+    try:
+        telegram_user_id = int(telegram_user_id)
+    except (TypeError, ValueError):
+        return None
+
+    response = (
+        supabase.table(TABLE_NAME)
+        .select("*")
+        .eq("telegram_user_id", telegram_user_id)
+        .limit(1)
+        .execute()
+    )
+
+    if not response.data:
+        return None
+
+    return normalize_student(response.data[0])
+
+
+# --------------------------------------------------
 # SEARCH BY NAME OR STUDENT ID
 # --------------------------------------------------
 

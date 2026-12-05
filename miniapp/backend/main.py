@@ -25,6 +25,7 @@ from supabase_db import (
     STORAGE_BUCKET,
     count_students,
     create_student,
+    get_student_by_telegram_id,
 )
 
 
@@ -108,7 +109,7 @@ def find_telegram_student(telegram_id):
 
 
 def delete_uploaded_photo(photo_path):
-    """Remove a photo if its corresponding database insert fails."""
+    """Remove an unused photo from Supabase Storage."""
 
     if not photo_path:
         return
@@ -120,6 +121,24 @@ def delete_uploaded_photo(photo_path):
             "Could not remove an unused Supabase photo: %s",
             photo_path,
         )
+
+
+def get_student_photo_url(photo_path):
+    """Generate a temporary URL for a private student profile photo."""
+
+    if not photo_path:
+        return None
+
+    try:
+        response = (
+            supabase.storage
+            .from_(STORAGE_BUCKET)
+            .create_signed_url(photo_path, 3600)
+        )
+        return response.signedURL
+    except Exception:
+        logger.exception("Could not generate student photo URL")
+        return None
 
 
 # ---------------------------------------------------------
@@ -200,6 +219,56 @@ def telegram_login(
         "authenticated": True,
         "user": user,
     }
+
+
+# ---------------------------------------------------------
+# EXISTING STUDENT PROFILE
+# ---------------------------------------------------------
+
+@app.get("/api/students/me")
+def get_my_student_profile(
+    init_data: str = Header(
+        default="",
+        alias="X-Telegram-Init-Data",
+    ),
+):
+    # Verify the Telegram account.
+
+    telegram_user = validate_telegram_init_data(init_data)
+    telegram_id = int(telegram_user["id"])
+
+    try:
+        student = get_student_by_telegram_id(telegram_id)
+
+        if not student:
+            return {
+                "registered": False,
+                "student": None,
+            }
+
+        photo_url = get_student_photo_url(
+            student.get("profile_photo")
+        )
+
+        return {
+            "registered": True,
+            "student": {
+                "id": student["id"],
+                "name": student["name"],
+                "phone": student["phone"],
+                "address": student["address"],
+                "language": student["language"],
+                "photo_url": photo_url,
+            },
+        }
+
+    except Exception as error:
+        logger.exception("Could not load existing student profile")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not load student profile. Please try again.",
+        ) from error
 
 
 # ---------------------------------------------------------
@@ -409,4 +478,130 @@ async def register_student(
             "address": created_student["address"],
             "language": created_student["language"],
         },
+    }
+
+
+# ---------------------------------------------------------
+# UPLOAD STUDENT PROFILE PHOTO
+# ---------------------------------------------------------
+
+@app.post("/api/students/photo")
+async def upload_student_photo(
+    photo: UploadFile = File(...),
+    init_data: str = Header(
+        default="",
+        alias="X-Telegram-Init-Data",
+    ),
+):
+    telegram_user = validate_telegram_init_data(init_data)
+    telegram_id = int(telegram_user["id"])
+
+    try:
+        student = get_student_by_telegram_id(telegram_id)
+    except Exception as error:
+        logger.exception("Could not find student for photo upload")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not verify student registration. Please try again.",
+        ) from error
+
+    if not student:
+        raise HTTPException(
+            status_code=404,
+            detail="Student registration not found.",
+        )
+
+    photo_bytes = await photo.read(MAX_PHOTO_SIZE + 1)
+
+    if len(photo_bytes) > MAX_PHOTO_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="Photo must be 5 MB or smaller.",
+        )
+
+    try:
+        image = Image.open(BytesIO(photo_bytes))
+        image.verify()
+
+        image_format = image.format
+
+        if image_format not in ALLOWED_IMAGE_FORMATS:
+            raise HTTPException(
+                status_code=400,
+                detail="Upload a JPG, PNG, or WEBP photo.",
+            )
+
+        photo_extension, photo_content_type = (
+            ALLOWED_IMAGE_FORMATS[image_format]
+        )
+
+    except HTTPException:
+        raise
+
+    except (
+        UnidentifiedImageError,
+        OSError,
+        ValueError,
+    ) as error:
+        raise HTTPException(
+            status_code=400,
+            detail="The uploaded photo is not a valid image.",
+        ) from error
+
+    uploaded_photo_path = (
+        f"students/{telegram_id}/"
+        f"{uuid.uuid4().hex}{photo_extension}"
+    )
+
+    try:
+        supabase.storage.from_(STORAGE_BUCKET).upload(
+            uploaded_photo_path,
+            photo_bytes,
+            file_options={
+                "content-type": photo_content_type,
+                "upsert": "false",
+            },
+        )
+    except Exception as error:
+        delete_uploaded_photo(uploaded_photo_path)
+        logger.exception("Supabase student photo upload failed")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not upload your photo. Please try again.",
+        ) from error
+
+    try:
+        response = (
+            supabase.table("students")
+            .update({"profile_photo": uploaded_photo_path})
+            .eq("student_id", student["id"])
+            .select("student_id")
+            .execute()
+        )
+    except Exception as error:
+        delete_uploaded_photo(uploaded_photo_path)
+        logger.exception("Could not save the student photo path")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not save your photo. Please try again.",
+        ) from error
+
+    if not response.data:
+        delete_uploaded_photo(uploaded_photo_path)
+        raise HTTPException(
+            status_code=404,
+            detail="Student registration not found.",
+        )
+
+    previous_photo_path = student.get("profile_photo")
+    if previous_photo_path:
+        delete_uploaded_photo(previous_photo_path)
+
+    return {
+        "success": True,
+        "message": "Profile photo uploaded successfully.",
+        "photo_url": get_student_photo_url(uploaded_photo_path),
     }

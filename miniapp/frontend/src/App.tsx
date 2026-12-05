@@ -188,6 +188,29 @@ type RegistrationResponse = {
   };
 };
 
+type StudentProfile = {
+  id: number;
+  name: string;
+  phone: string;
+  address: string;
+  language: Language;
+  date?: string | null;
+  photo_url?: string | null;
+};
+
+type ProfileResponse = {
+  registered: boolean;
+  student: StudentProfile | null;
+  detail?: string;
+};
+
+type PhotoUpdateResponse = {
+  success?: boolean;
+  message?: string;
+  detail?: string;
+  photo_url?: string | null;
+};
+
 function App() {
   const [telegramUser, setTelegramUser] =
     useState<TelegramUser | null>(null);
@@ -214,6 +237,17 @@ function App() {
     useState<number | null>(null);
   const [error, setError] = useState("");
 
+  const [studentProfile, setStudentProfile] =
+    useState<StudentProfile | null>(null);
+
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileLoadError, setProfileLoadError] = useState("");
+
+  const [profilePhotoUrl, setProfilePhotoUrl] =
+    useState<string | null>(null);
+
+  const [photoUploading, setPhotoUploading] = useState(false);
+
   const t = translations[language];
 
   const telegramName =
@@ -229,6 +263,101 @@ function App() {
       if (photo) URL.revokeObjectURL(photo);
     };
   }, [photo]);
+
+  // Load the existing student profile after Telegram authentication.
+  useEffect(() => {
+    if (!telegramUser) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadStudentProfile() {
+      const initData = window.Telegram?.WebApp?.initData;
+
+      if (!initData) {
+        setProfileLoadError(
+          "Please open this application through the Gete Telegram bot."
+        );
+        return;
+      }
+
+      setProfileLoading(true);
+      setProfileLoadError("");
+
+      try {
+        const response = await fetch(
+          `${API_URL}/api/students/me`,
+          {
+            method: "GET",
+            headers: {
+              "X-Telegram-Init-Data": initData,
+            },
+          }
+        );
+
+        const result = (await response.json()) as ProfileResponse;
+
+        if (!response.ok) {
+          throw new Error(
+            result.detail || "Could not load your student profile."
+          );
+        }
+
+        if (cancelled) return;
+
+        if (result.registered && result.student) {
+          const student = result.student;
+
+          setStudentProfile(student);
+
+          setForm({
+            name: student.name || "",
+            phone: student.phone || "",
+            address: student.address || "",
+          });
+
+          setRegisteredStudentId(student.id);
+          setLanguage(
+            ["en", "am", "ti"].includes(student.language)
+              ? student.language
+              : "en"
+          );
+
+          setProfilePhotoUrl(student.photo_url || null);
+
+          // Use the saved server photo, not an old temporary preview.
+          setPhoto(null);
+          setPhotoFile(null);
+
+          setSubmitted(true);
+        } else {
+          setStudentProfile(null);
+          setRegisteredStudentId(null);
+          setProfilePhotoUrl(null);
+          setSubmitted(false);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setProfileLoadError(
+            err instanceof Error
+              ? err.message
+              : "Could not load your student profile."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setProfileLoading(false);
+        }
+      }
+    }
+
+    void loadStudentProfile();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [telegramUser]);
 
   function updateForm(field: keyof StudentForm, value: string) {
     setForm((previous) => ({ ...previous, [field]: value }));
@@ -254,6 +383,82 @@ function App() {
     setPhoto(URL.createObjectURL(file));
     setPhotoFile(file);
     setError("");
+  }
+
+  async function handleProfilePhoto(file?: File) {
+    if (!file) return;
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+    ];
+
+    if (
+      !allowedTypes.includes(file.type) ||
+      file.size > 5 * 1024 * 1024
+    ) {
+      setError(t.photoInvalid);
+      return;
+    }
+
+    const initData = window.Telegram?.WebApp?.initData;
+
+    if (!telegramUser || !initData) {
+      setError(t.telegramRequired);
+      return;
+    }
+
+    setPhotoUploading(true);
+    setError("");
+
+    try {
+      const photoData = new FormData();
+      photoData.append("photo", file);
+
+      const response = await fetch(
+        `${API_URL}/api/students/photo`,
+        {
+          method: "POST",
+          headers: {
+            "X-Telegram-Init-Data": initData,
+          },
+          body: photoData,
+        }
+      );
+
+      const result =
+        (await response.json()) as PhotoUpdateResponse;
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.detail ||
+          result.message ||
+          "Could not update your profile photo."
+        );
+      }
+
+      setProfilePhotoUrl(result.photo_url || null);
+      setPhoto(null);
+      setPhotoFile(null);
+
+      setStudentProfile((previous) =>
+        previous
+          ? {
+              ...previous,
+              photo_url: result.photo_url || null,
+            }
+          : previous
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not update your profile photo."
+      );
+    } finally {
+      setPhotoUploading(false);
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -312,6 +517,15 @@ function App() {
       }
 
       setRegisteredStudentId(result.student.id);
+
+      setStudentProfile({
+        id: result.student.id,
+        name: result.student.name,
+        phone: result.student.phone,
+        address: result.student.address,
+        language: result.student.language,
+      });
+
       setSubmitted(true);
       setError("");
     } catch (err) {
@@ -324,11 +538,6 @@ function App() {
   }
 
   function resetRegistration() {
-    setSubmitted(false);
-    setForm({ name: "", phone: "", address: "" });
-    setPhoto(null);
-    setPhotoFile(null);
-    setRegisteredStudentId(null);
     setError("");
     setPage("home");
   }
@@ -421,16 +630,26 @@ function App() {
               <div className="status-content">
                 <span className="status-pill">
                   <span className="status-dot" />
-                  {submitted ? t.registered : t.notRegistered}
+                  {profileLoading
+                    ? "Checking..."
+                    : profileLoadError
+                      ? "Unable to check"
+                      : submitted
+                        ? t.registered
+                        : t.notRegistered}
                 </span>
                 <p>
-                  {submitted
-                    ? `${t.studentId}: ${registeredStudentId}`
-                    : t.statusText}
+                  {profileLoading
+                    ? "Checking your registration..."
+                    : profileLoadError
+                      ? profileLoadError
+                      : submitted
+                        ? `${t.studentId}: ${registeredStudentId}`
+                        : t.statusText}
                 </p>
               </div>
 
-              {!submitted && (
+              {!submitted && !profileLoading && !profileLoadError && (
                 <button
                   className="primary-button"
                   onClick={() => setPage("register")}
@@ -444,7 +663,7 @@ function App() {
             <section className="quick-section">
               <h3>{t.quickActions}</h3>
 
-              {!submitted && (
+              {!submitted && !profileLoading && !profileLoadError && (
                 <button
                   className="action-card"
                   onClick={() => setPage("register")}
@@ -486,7 +705,15 @@ function App() {
               ← {t.home}
             </button>
 
-            {!submitted ? (
+            {profileLoading ? (
+              <div className="empty-card">
+                <p>Checking your registration...</p>
+              </div>
+            ) : profileLoadError ? (
+              <div className="empty-card">
+                <p className="error-message">{profileLoadError}</p>
+              </div>
+            ) : !submitted ? (
               <>
                 <div className="page-heading">
                   <span className="heading-icon">
@@ -636,17 +863,56 @@ function App() {
               <p>{t.overview}</p>
             </div>
 
-            {submitted ? (
+            {profileLoading ? (
+              <div className="empty-card">
+                <p>Loading your student profile...</p>
+              </div>
+            ) : profileLoadError ? (
+              <div className="empty-card">
+                <p className="error-message">{profileLoadError}</p>
+              </div>
+            ) : submitted ? (
               <div className="profile-card">
                 <div className="profile-avatar">
-                  {photo ? (
-                    <img src={photo} alt="Profile" />
+                  {photo || profilePhotoUrl ? (
+                    <img
+                      src={photo || profilePhotoUrl || ""}
+                      alt="Profile"
+                    />
                   ) : (
                     <UserRound size={34} />
                   )}
                 </div>
 
-                <h2>{form.name}</h2>
+                <label className="photo-upload">
+                  <Camera size={20} />
+                  <span>
+                    {photoUploading
+                      ? "Uploading photo..."
+                      : "Change profile photo"}
+                  </span>
+
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    capture="user"
+                    disabled={photoUploading}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      void handleProfilePhoto(file);
+                      e.currentTarget.value = "";
+                    }}
+                    hidden
+                  />
+                </label>
+
+                {error && (
+                  <p className="error-message" role="alert">
+                    {error}
+                  </p>
+                )}
+
+                <h2>{studentProfile?.name || form.name}</h2>
 
                 <span className="status-pill">
                   <span className="status-dot" />
@@ -662,12 +928,12 @@ function App() {
 
                 <div className="profile-detail">
                   <Phone size={17} />
-                  <span>{form.phone}</span>
+                  <span>{studentProfile?.phone || form.phone}</span>
                 </div>
 
                 <div className="profile-detail">
                   <MapPin size={17} />
-                  <span>{form.address}</span>
+                  <span>{studentProfile?.address || form.address}</span>
                 </div>
 
                 <p className="profile-note">{t.successText}</p>
