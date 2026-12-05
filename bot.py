@@ -129,7 +129,7 @@ HEADERS = BASE_HEADERS + TELEGRAM_HEADERS
 # CONVERSATION STATES
 # ---------------------------------------------------------
 
-EDIT_FIELD, EDIT_VALUE, BROADCAST_MESSAGE, BROADCAST_CONFIRM = range(4)
+EDIT_FIELD, EDIT_VALUE, BROADCAST_MESSAGE, BROADCAST_CONFIRM, DELETE_CONFIRM = range(5)
 
 
 # =========================================================
@@ -373,10 +373,10 @@ async def admin_command(
         "Text commands:\n"
         "/students — List student records\n"
         "/search WORD — Search student records\n"
-        "/edit ID — Edit student details\n"
-        "/delete ID — Delete a student\n"
+        "/edit NAME_OR_ID — Edit student details\n"
+        "/delete NAME_OR_ID — Delete after confirmation\n"
         "/export — Download Excel workbook\n"
-        "/broadcast — Send an announcement\n",
+        "/broadcast [NAME_OR_ID] — Message all or one student\n",
         reply_markup=admin_menu_keyboard(),
     )
 
@@ -408,10 +408,10 @@ async def admin_menu_callback(
             "Commands:\n"
             "/students\n"
             "/search WORD\n"
-            "/edit ID\n"
-            "/delete ID\n"
+            "/edit NAME_OR_ID\n"
+            "/delete NAME_OR_ID — confirm before deleting\n"
             "/export\n"
-            "/broadcast",
+            "/broadcast [NAME_OR_ID] — all or one student",
             reply_markup=admin_menu_keyboard(),
         )
 
@@ -423,8 +423,10 @@ async def admin_menu_callback(
 
     elif action == "broadcast":
         await query.message.reply_text(
-            "To prepare an announcement, send:\n\n"
+            "To message all registered students, send:\n\n"
             "/broadcast\n\n"
+            "To message one student, send:\n"
+            "/broadcast NAME_OR_ID\n\n"
             "The bot will ask for the message and confirmation."
         )
 
@@ -440,9 +442,10 @@ async def admin_menu_callback(
     elif action == "edit":
         await query.message.reply_text(
             "Edit student records using:\n\n"
-            "/edit STUDENT_ID\n\n"
+            "/edit NAME_OR_ID\n\n"
             "Delete a student using:\n"
-            "/delete STUDENT_ID"
+            "/delete NAME_OR_ID\n"
+            "Deletion requires YES confirmation."
         )
 
 
@@ -757,7 +760,7 @@ async def receive_edit_value(
 
 
 # =========================================================
-# DELETE STUDENT
+# DELETE STUDENT — ID OR NAME + CONFIRMATION
 # =========================================================
 
 def remove_student(student_id):
@@ -770,19 +773,17 @@ async def delete_command(
     context: ContextTypes.DEFAULT_TYPE,
 ):
     if not await admin_only(update):
-        return
+        return ConversationHandler.END
 
     query = " ".join(context.args).strip()
     if not query:
         await update.effective_message.reply_text(
-            "Usage:\n"
-            "/delete STUDENT_ID\n"
-            "/delete STUDENT_NAME\n\n"
-            "Examples:\n"
+            "Find a student by ID or name:\n\n"
             "/delete 12\n"
-            "/delete Tesfay"
+            "/delete Tesfay\n\n"
+            "The bot will ask for confirmation before deleting."
         )
-        return
+        return ConversationHandler.END
 
     try:
         matches = search_students(query)
@@ -791,13 +792,13 @@ async def delete_command(
         await update.effective_message.reply_text(
             "Unable to search students. Please try again."
         )
-        return
+        return ConversationHandler.END
 
     if not matches:
         await update.effective_message.reply_text(
             "No matching student found."
         )
-        return
+        return ConversationHandler.END
 
     if len(matches) > 1:
         await update.effective_message.reply_text(
@@ -809,25 +810,76 @@ async def delete_command(
                 for student in matches
             )
         )
-        return
+        return ConversationHandler.END
 
     student = matches[0]
     student_id = student["id"]
+
+    context.user_data["delete_student_id"] = student_id
+    context.user_data["delete_student_name"] = student["name"]
+
+    await update.effective_message.reply_text(
+        "DELETE CONFIRMATION\n\n"
+        f"Student ID: {student_id}\n"
+        f"Name: {student['name']}\n\n"
+        "Send YES to permanently delete this student, or NO to cancel."
+    )
+
+    return DELETE_CONFIRM
+
+
+async def confirm_delete(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    answer = update.effective_message.text.strip().casefold()
+    student_id = context.user_data.get("delete_student_id")
+    student_name = context.user_data.get("delete_student_name")
+
+    if answer in {"no", "n", "cancel"}:
+        context.user_data.pop("delete_student_id", None)
+        context.user_data.pop("delete_student_name", None)
+        await update.effective_message.reply_text(
+            "Deletion cancelled. No student record was deleted."
+        )
+        return ConversationHandler.END
+
+    if answer not in {"yes", "y"}:
+        await update.effective_message.reply_text(
+            "Reply YES to delete or NO to cancel."
+        )
+        return DELETE_CONFIRM
+
+    if student_id is None or student_name is None:
+        await update.effective_message.reply_text(
+            "Delete confirmation expired. Start again with /delete NAME_OR_ID."
+        )
+        return ConversationHandler.END
 
     try:
         deleted = remove_student(student_id)
     except Exception:
         logger.exception("Unable to delete student")
+        context.user_data.pop("delete_student_id", None)
+        context.user_data.pop("delete_student_name", None)
         await update.effective_message.reply_text(
             "The deletion failed. Please check the database connection."
         )
-        return
+        return ConversationHandler.END
+
+    context.user_data.pop("delete_student_id", None)
+    context.user_data.pop("delete_student_name", None)
 
     await update.effective_message.reply_text(
-        f"Student {student_id} ({student['name']}) was deleted."
+        f"Student {student_id} ({student_name}) was deleted."
         if deleted
         else "Student ID not found."
     )
+
+    return ConversationHandler.END
 
 
 # =========================================================
@@ -962,8 +1014,18 @@ async def export_command(
 
 
 # =========================================================
-# ADMIN BROADCAST
+# ADMIN BROADCAST — ALL STUDENTS OR ONE STUDENT
 # =========================================================
+
+def get_broadcast_recipients(students):
+    """Return unique Telegram chat IDs for registered students."""
+    return sorted({
+        str(student["chat_id"])
+        for student in students
+        if student.get("chat_id") is not None
+        and str(student["chat_id"]).strip()
+    })
+
 
 async def broadcast_command(
     update: Update,
@@ -972,28 +1034,64 @@ async def broadcast_command(
     if not await admin_only(update):
         return ConversationHandler.END
 
-    students = read_students()
+    query = " ".join(context.args).strip()
 
-    recipients = sorted({
-        student["chat_id"]
-        for student in students
-        if student.get("chat_id") is not None
-    })
+    if not query:
+        try:
+            students = read_students()
+        except Exception:
+            await update.effective_message.reply_text(
+                "Unable to load student records."
+            )
+            return ConversationHandler.END
+
+        recipients = get_broadcast_recipients(students)
+        target_label = "ALL REGISTERED STUDENTS"
+    else:
+        try:
+            matches = search_students(query)
+        except Exception:
+            logger.exception("Unable to find broadcast recipient")
+            await update.effective_message.reply_text(
+                "Unable to search students. Please try again."
+            )
+            return ConversationHandler.END
+
+        if not matches:
+            await update.effective_message.reply_text(
+                "No matching student found."
+            )
+            return ConversationHandler.END
+
+        if len(matches) > 1:
+            await update.effective_message.reply_text(
+                "Several students match that name.\n\n"
+                "Please select the correct Student ID and run:\n"
+                "/broadcast STUDENT_ID\n\n"
+                + "\n".join(
+                    f"ID: {student['id']} | Name: {student['name']}"
+                    for student in matches
+                )
+            )
+            return ConversationHandler.END
+
+        student = matches[0]
+        recipients = get_broadcast_recipients([student])
+        target_label = f"{student['name']} (ID: {student['id']})"
 
     if not recipients:
-
         await update.effective_message.reply_text(
             "There are no registered students with saved Telegram chat IDs."
         )
-
         return ConversationHandler.END
 
     context.user_data.pop("broadcast_message", None)
-
-    context.user_data["broadcast_recipient_count"] = len(recipients)
+    context.user_data["broadcast_recipients"] = recipients
+    context.user_data["broadcast_target_label"] = target_label
 
     await update.effective_message.reply_text(
         "BROADCAST PREPARATION\n\n"
+        f"Target: {target_label}\n"
         f"Recipients: {len(recipients)}\n\n"
         "Send the announcement text.\n"
         "The message will not be sent until you confirm it.\n\n"
@@ -1030,15 +1128,17 @@ async def receive_broadcast_message(
 
     context.user_data["broadcast_message"] = announcement
 
-    recipients = context.user_data.get(
-        "broadcast_recipient_count",
-        0,
+    recipients = context.user_data.get("broadcast_recipients", [])
+    target_label = context.user_data.get(
+        "broadcast_target_label",
+        "selected students",
     )
 
     await update.effective_message.reply_text(
         "BROADCAST PREVIEW\n\n"
+        f"Target: {target_label}\n\n"
         f"{announcement}\n\n"
-        f"Recipients: {recipients}\n\n"
+        f"Recipients: {len(recipients)}\n\n"
         "Send YES to confirm and send it, or NO to cancel."
     )
 
@@ -1055,9 +1155,9 @@ async def confirm_broadcast(
     answer = update.effective_message.text.strip().casefold()
 
     if answer in {"no", "n", "cancel"}:
-
         context.user_data.pop("broadcast_message", None)
-        context.user_data.pop("broadcast_recipient_count", None)
+        context.user_data.pop("broadcast_recipients", None)
+        context.user_data.pop("broadcast_target_label", None)
 
         await update.effective_message.reply_text(
             "Broadcast cancelled. No messages were sent."
@@ -1074,27 +1174,21 @@ async def confirm_broadcast(
         return BROADCAST_CONFIRM
 
     announcement = context.user_data.get("broadcast_message")
+    recipients = context.user_data.get("broadcast_recipients")
+    target_label = context.user_data.get(
+        "broadcast_target_label",
+        "selected students",
+    )
 
-    if not announcement:
+    if not announcement or not recipients:
 
         await update.effective_message.reply_text(
             "Broadcast expired. Start again with /broadcast."
         )
 
-        return ConversationHandler.END
-
-    recipients = sorted({
-        student["chat_id"]
-        for student in read_students()
-        if student.get("chat_id") is not None
-    })
-
-    if not recipients:
-
-        await update.effective_message.reply_text(
-            "No saved student chat IDs were found."
-        )
-
+        context.user_data.pop("broadcast_message", None)
+        context.user_data.pop("broadcast_recipients", None)
+        context.user_data.pop("broadcast_target_label", None)
         return ConversationHandler.END
 
     await update.effective_message.reply_text(
@@ -1169,10 +1263,12 @@ async def confirm_broadcast(
             )
 
     context.user_data.pop("broadcast_message", None)
-    context.user_data.pop("broadcast_recipient_count", None)
+    context.user_data.pop("broadcast_recipients", None)
+    context.user_data.pop("broadcast_target_label", None)
 
     await update.effective_message.reply_text(
         "BROADCAST COMPLETE\n\n"
+        f"Target: {target_label}\n"
         f"Successful: {sent}\n"
         f"Failed: {failed}\n"
         f"Total recipients: {len(recipients)}\n\n"
@@ -1180,7 +1276,8 @@ async def confirm_broadcast(
     )
 
     logger.info(
-        "Broadcast completed: %s sent, %s failed",
+        "Broadcast completed to %s: %s sent, %s failed",
+        target_label,
         sent,
         failed,
     )
@@ -1202,8 +1299,11 @@ async def cancel(
     for key in (
         "edit_student_id",
         "edit_field",
+        "delete_student_id",
+        "delete_student_name",
         "broadcast_message",
-        "broadcast_recipient_count",
+        "broadcast_recipients",
+        "broadcast_target_label",
     ):
         context.user_data.pop(key, None)
 
@@ -1230,11 +1330,12 @@ async def help_command(
         "/start — Open the Mini App and admin panel\n"
         "/admin — Open admin controls\n"
         "/students — List students\n"
-        "/search WORD — Search students\n"
-        "/edit ID — Edit student information\n"
-        "/delete ID — Delete student\n"
+        "/search NAME_OR_ID — Search students\n"
+        "/edit NAME_OR_ID — Edit student information\n"
+        "/delete NAME_OR_ID — Delete after confirmation\n"
         "/export — Download Excel\n"
-        "/broadcast — Send announcement\n"
+        "/broadcast — Message all registered students\n"
+        "/broadcast NAME_OR_ID — Message one student\n"
         "/cancel — Cancel current operation"
     )
 
@@ -1333,9 +1434,34 @@ def main():
         per_chat=True,
     )
 
+    # -----------------------------------------------------
+    # ADMIN DELETE CONVERSATION
+    # -----------------------------------------------------
+
+    delete_handler = ConversationHandler(
+        entry_points=[
+            CommandHandler("delete", delete_command),
+        ],
+        states={
+            DELETE_CONFIRM: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    confirm_delete,
+                ),
+            ],
+        },
+        fallbacks=[
+            CommandHandler("cancel", cancel),
+        ],
+        allow_reentry=True,
+        per_user=True,
+        per_chat=True,
+    )
+
     # Register conversations first so they can process admin replies.
     application.add_handler(edit_handler, group=0)
     application.add_handler(broadcast_handler, group=0)
+    application.add_handler(delete_handler, group=0)
 
     # -----------------------------------------------------
     # GENERAL COMMANDS
@@ -1363,11 +1489,6 @@ def main():
 
     application.add_handler(
         CommandHandler("search", search_command),
-        group=1,
-    )
-
-    application.add_handler(
-        CommandHandler("delete", delete_command),
         group=1,
     )
 
