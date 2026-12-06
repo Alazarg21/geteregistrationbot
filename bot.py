@@ -4,11 +4,13 @@ import re
 import logging
 import asyncio
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from io import BytesIO
 
 from dotenv import load_dotenv
 from supabase_db import (
+    create_student,
     list_students,
     get_student as db_get_student,
     search_students,
@@ -129,7 +131,17 @@ HEADERS = BASE_HEADERS + TELEGRAM_HEADERS
 # CONVERSATION STATES
 # ---------------------------------------------------------
 
-EDIT_FIELD, EDIT_VALUE, BROADCAST_MESSAGE, BROADCAST_CONFIRM, DELETE_CONFIRM = range(5)
+(
+    EDIT_FIELD,
+    EDIT_VALUE,
+    BROADCAST_MESSAGE,
+    BROADCAST_CONFIRM,
+    DELETE_CONFIRM,
+    REGISTER_NAME,
+    REGISTER_PHONE,
+    REGISTER_ADDRESS,
+    REGISTER_LANGUAGE,
+) = range(9)
 
 
 # =========================================================
@@ -287,6 +299,12 @@ def admin_menu_keyboard():
         ],
         [
             InlineKeyboardButton(
+                "➕ Register Student",
+                callback_data="admin:register",
+            )
+        ],
+        [
+            InlineKeyboardButton(
                 "📥 Export Excel",
                 callback_data="admin:export",
             )
@@ -373,6 +391,7 @@ async def admin_command(
         "Text commands:\n"
         "/students — List student records\n"
         "/search WORD — Search student records\n"
+        "/register — Register a student manually\n"
         "/edit NAME_OR_ID — Edit student details\n"
         "/delete NAME_OR_ID — Delete after confirmation\n"
         "/export — Download Excel workbook\n"
@@ -408,6 +427,7 @@ async def admin_menu_callback(
             "Commands:\n"
             "/students\n"
             "/search WORD\n"
+            "/register — Register a student manually\n"
             "/edit NAME_OR_ID\n"
             "/delete NAME_OR_ID — confirm before deleting\n"
             "/export\n"
@@ -1286,6 +1306,194 @@ async def confirm_broadcast(
 
 
 # =========================================================
+# ADMIN MANUAL STUDENT REGISTRATION
+# =========================================================
+
+def clear_register_data(context):
+    """Clear temporary manual-registration information."""
+
+    for key in (
+        "register_name",
+        "register_phone",
+        "register_address",
+        "register_language",
+    ):
+        context.user_data.pop(key, None)
+
+
+async def register_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """Start manual registration from /register or the Admin Panel."""
+
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    if update.callback_query:
+        await update.callback_query.answer()
+
+    clear_register_data(context)
+
+    await update.effective_message.reply_text(
+        "➕ REGISTER A STUDENT\n\n"
+        "Enter the student's full name:"
+    )
+
+    return REGISTER_NAME
+
+
+async def receive_register_name(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    name = clean_text(update.effective_message.text)
+
+    if not 2 <= len(name) <= 100:
+        await update.effective_message.reply_text(
+            "Enter a name between 2 and 100 characters."
+        )
+        return REGISTER_NAME
+
+    context.user_data["register_name"] = name
+
+    await update.effective_message.reply_text(
+        "Enter the student's phone number:"
+    )
+
+    return REGISTER_PHONE
+
+
+async def receive_register_phone(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    phone = clean_text(update.effective_message.text)
+
+    if not valid_phone(phone):
+        await update.effective_message.reply_text(
+            "Enter a valid phone number, e.g. +251912345678."
+        )
+        return REGISTER_PHONE
+
+    context.user_data["register_phone"] = phone
+
+    await update.effective_message.reply_text(
+        "Enter the student's current address:"
+    )
+
+    return REGISTER_ADDRESS
+
+
+async def receive_register_address(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    address = clean_text(update.effective_message.text)
+
+    if not 2 <= len(address) <= 200:
+        await update.effective_message.reply_text(
+            "Enter an address between 2 and 200 characters."
+        )
+        return REGISTER_ADDRESS
+
+    context.user_data["register_address"] = address
+
+    await update.effective_message.reply_text(
+        "Enter the student's language code:\n"
+        "en — English\n"
+        "am — Amharic\n"
+        "ti — Tigrinya"
+    )
+
+    return REGISTER_LANGUAGE
+
+
+async def receive_register_language(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    language_options = {
+        "en": "en",
+        "english": "en",
+        "am": "am",
+        "amharic": "am",
+        "ti": "ti",
+        "tigrinya": "ti",
+    }
+    language = language_options.get(
+        update.effective_message.text.strip().casefold()
+    )
+
+    if not language:
+        await update.effective_message.reply_text(
+            "Enter en, am, or ti for the student's language."
+        )
+        return REGISTER_LANGUAGE
+
+    context.user_data["register_language"] = language
+
+    student_data = {
+        "full_name": context.user_data.get("register_name"),
+        "phone_number": context.user_data.get("register_phone"),
+        "current_address": context.user_data.get("register_address"),
+        "registration_date": datetime.now(
+            ZoneInfo("Africa/Addis_Ababa")
+        ).isoformat(),
+        "telegram_user_id": None,
+        "telegram_chat_id": None,
+        "telegram_username": "",
+        "profile_photo": None,
+        "language": language,
+    }
+
+    if not all(
+        (
+            student_data["full_name"],
+            student_data["phone_number"],
+            student_data["current_address"],
+        )
+    ):
+        clear_register_data(context)
+        await update.effective_message.reply_text(
+            "Registration details expired. Start again with /register."
+        )
+        return ConversationHandler.END
+
+    try:
+        student = create_student(student_data)
+    except Exception:
+        logger.exception("Unable to manually register student")
+        clear_register_data(context)
+        await update.effective_message.reply_text(
+            "Student registration failed. Please check the database connection."
+        )
+        return ConversationHandler.END
+
+    clear_register_data(context)
+
+    await update.effective_message.reply_text(
+        "Student registered successfully.\n\n"
+        f"Student ID: {student['id']}\n"
+        f"Name: {student['name']}"
+    )
+
+    return ConversationHandler.END
+
+
+# =========================================================
 # CANCEL COMMAND
 # =========================================================
 
@@ -1299,6 +1507,10 @@ async def cancel(
     for key in (
         "edit_student_id",
         "edit_field",
+        "register_name",
+        "register_phone",
+        "register_address",
+        "register_language",
         "delete_student_id",
         "delete_student_name",
         "broadcast_message",
@@ -1458,10 +1670,57 @@ def main():
         per_chat=True,
     )
 
+    # -----------------------------------------------------
+    # ADMIN MANUAL REGISTRATION CONVERSATION
+    # -----------------------------------------------------
+
+    register_handler = ConversationHandler(
+        entry_points=[
+            CommandHandler("register", register_command),
+            CallbackQueryHandler(
+                register_command,
+                pattern=r"^admin:register$",
+            ),
+        ],
+        states={
+            REGISTER_NAME: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    receive_register_name,
+                ),
+            ],
+            REGISTER_PHONE: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    receive_register_phone,
+                ),
+            ],
+            REGISTER_ADDRESS: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    receive_register_address,
+                ),
+            ],
+            REGISTER_LANGUAGE: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    receive_register_language,
+                ),
+            ],
+        },
+        fallbacks=[
+            CommandHandler("cancel", cancel),
+        ],
+        allow_reentry=True,
+        per_user=True,
+        per_chat=True,
+    )
+
     # Register conversations first so they can process admin replies.
     application.add_handler(edit_handler, group=0)
     application.add_handler(broadcast_handler, group=0)
     application.add_handler(delete_handler, group=0)
+    application.add_handler(register_handler, group=0)
 
     # -----------------------------------------------------
     # GENERAL COMMANDS
