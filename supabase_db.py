@@ -1,4 +1,3 @@
-
 import os
 import re
 from pathlib import Path
@@ -30,6 +29,55 @@ supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
 # --------------------------------------------------
+# ALLOWED SERVICE DEPARTMENTS
+# --------------------------------------------------
+
+DEPARTMENTS = [
+    "ትምህርቲ",
+    "መዝሙር",
+    "ልምዓት",
+    "ስነ ጽሑፍ",
+    "መርኃግብሪ",
+    "ርክብ",
+    "ንብረት",
+]
+
+
+def normalize_departments(value):
+    """
+    Convert service departments into a clean list.
+
+    Supports:
+    - None
+    - Empty string
+    - A single department string (legacy data)
+    - A list of departments
+    """
+
+    if value is None:
+        return []
+
+    if isinstance(value, str):
+        value = [value]
+
+    if not isinstance(value, (list, tuple)):
+        return []
+
+    departments = []
+
+    for department in value:
+        if not isinstance(department, str):
+            continue
+
+        department = department.strip()
+
+        if department and department not in departments:
+            departments.append(department)
+
+    return departments
+
+
+# --------------------------------------------------
 # DATABASE FIELD MAPPING
 # --------------------------------------------------
 
@@ -58,6 +106,12 @@ def normalize_student(row):
         "phone": row.get("phone_number", ""),
         "address": row.get("current_address", ""),
         "date": row.get("registration_date", ""),
+        "service_start_date": row.get("service_start_date"),
+        "service_department": normalize_departments(
+            row.get("service_department")
+        ),
+        "date_of_birth": row.get("date_of_birth"),
+        "age_group": row.get("age_group"),
         "telegram_user_id": row.get("telegram_user_id"),
         "chat_id": row.get("telegram_chat_id"),
         "telegram_username": row.get("telegram_username") or "Not set",
@@ -176,7 +230,6 @@ def search_students(search_term):
 
     results = {}
 
-    # Search by exact Student ID when numeric.
     if term.isdigit():
         response = (
             supabase.table(TABLE_NAME)
@@ -188,8 +241,6 @@ def search_students(search_term):
         for row in response.data or []:
             results[row["student_id"]] = row
 
-    # Search by partial name.
-    # Remove PostgREST filter syntax characters.
     safe_term = re.sub(r'[(),."\\]', " ", term).strip()
 
     if safe_term:
@@ -223,6 +274,8 @@ def create_student(student_data):
 
     Do not provide student_id here.
     Supabase generates it automatically.
+
+    service_department is stored as a PostgreSQL TEXT[] array.
     """
 
     allowed_columns = {
@@ -235,6 +288,10 @@ def create_student(student_data):
         "profile_photo",
         "language",
         "registration_date",
+        "service_start_date",
+        "service_department",
+        "date_of_birth",
+        "age_group",
     }
 
     data = {
@@ -242,6 +299,24 @@ def create_student(student_data):
         for key, value in student_data.items()
         if key in allowed_columns
     }
+
+    # Optional multi-select field.
+    departments = normalize_departments(
+        data.get("service_department")
+    )
+
+    invalid_departments = [
+        department
+        for department in departments
+        if department not in DEPARTMENTS
+    ]
+
+    if invalid_departments:
+        raise ValueError(
+            f"Invalid service departments: {invalid_departments}"
+        )
+
+    data["service_department"] = departments or None
 
     response = (
         supabase.table(TABLE_NAME)
@@ -319,6 +394,7 @@ def get_all_student_rows():
     )
 
     return response.data or []
+
 
 # --------------------------------------------------
 # DOWNLOAD STUDENT PHOTO FROM SUPABASE STORAGE

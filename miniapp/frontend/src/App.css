@@ -472,11 +472,58 @@
   color: #b2b3c0;
 }
 
+.field-label select {
+  width: 100%;
+  height: 48px;
+  display: block;
+  margin-top: 9px;
+  padding: 0 13px;
+  border: 1px solid #e8e8f0;
+  border-radius: 11px;
+  outline: none;
+  background: #fbfbfd;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.field-label select:focus {
+  border-color: #14544F;
+  box-shadow: 0 0 0 3px #14544F1A;
+}
+
 .field-hint {
   margin: 6px 0 10px;
   color: var(--muted);
   font-size: 11px;
   font-weight: 400;
+}
+
+.department-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.department-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid #e5ddd7;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.department-option input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: #14544F;
 }
 
 .photo-upload {
@@ -699,6 +746,11 @@
   }
 }
 
+@media (max-width: 380px) {
+  .department-options {
+    grid-template-columns: 1fr;
+  }
+}
 
 
 .telegram-account {

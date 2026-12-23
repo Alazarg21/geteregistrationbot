@@ -1,11 +1,16 @@
 
 import logging
 import os
+import sys
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from dotenv import load_dotenv
 from fastapi import (
@@ -21,6 +26,7 @@ from PIL import Image, UnidentifiedImageError
 
 from auth import validate_telegram_init_data
 from supabase_db import (
+    DEPARTMENTS,
     supabase,
     STORAGE_BUCKET,
     count_students,
@@ -33,12 +39,31 @@ from supabase_db import (
 # CONFIGURATION
 # ---------------------------------------------------------
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env", override=True)
 
 MAX_PHOTO_SIZE = 5 * 1024 * 1024
 
 ALLOWED_LANGUAGES = {"en", "am", "ti"}
+
+AGE_GROUPS = {
+    "ዓበይቲ",
+    "ማእከለዎት",
+}
+
+
+def calculate_age(date_of_birth):
+    dob = date.fromisoformat(str(date_of_birth)[:10])
+    today = datetime.now(
+        ZoneInfo("Africa/Addis_Ababa")
+    ).date()
+    if dob > today:
+        raise ValueError("Date of birth cannot be in the future.")
+    return (
+        today.year
+        - dob.year
+        - ((today.month, today.day) < (dob.month, dob.day))
+    )
+
 
 ALLOWED_IMAGE_FORMATS = {
     "JPEG": (".jpg", "image/jpeg"),
@@ -176,6 +201,11 @@ def workbook_status():
             "Phone Number",
             "Current Address",
             "Registration Date",
+            "Service Start Date",
+            "Service Department",
+            "Date of Birth",
+            "Age Group",
+            "Age",
             "Telegram User ID",
             "Telegram Chat ID",
             "Telegram Username",
@@ -249,6 +279,18 @@ def get_my_student_profile(
         photo_url = get_student_photo_url(
             student.get("profile_photo")
         )
+        try:
+            student["age"] = (
+                calculate_age(student["date_of_birth"])
+                if student.get("date_of_birth")
+                else None
+            )
+        except (TypeError, ValueError):
+            logger.warning(
+                "Student %s has an invalid date of birth; age was omitted.",
+                student.get("id"),
+            )
+            student["age"] = None
 
         return {
             "registered": True,
@@ -259,6 +301,11 @@ def get_my_student_profile(
                 "address": student["address"],
                 "language": student["language"],
                 "photo_url": photo_url,
+                "service_start_date": student.get("service_start_date"),
+                "service_department": student.get("service_department") or [],
+                "date_of_birth": student.get("date_of_birth"),
+                "age_group": student.get("age_group"),
+                "age": student.get("age"),
             },
         }
 
@@ -280,6 +327,10 @@ async def register_student(
     name: str = Form(...),
     phone: str = Form(...),
     address: str = Form(...),
+    service_start_date: str = Form(...),
+    service_department: list[str] = Form(default=[]),
+    date_of_birth: str = Form(...),
+    age_group: str = Form(...),
     language: str = Form("ti"),
     photo: UploadFile | None = File(None),
     init_data: str = Header(
@@ -322,6 +373,53 @@ async def register_student(
         raise HTTPException(
             status_code=400,
             detail="Unsupported registration language.",
+        )
+
+    # Validate the service start date.
+    try:
+        service_start = date.fromisoformat(
+            service_start_date.strip()
+        )
+        today = datetime.now(
+            ZoneInfo("Africa/Addis_Ababa")
+        ).date()
+        if service_start > today:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Enter a valid service start date. "
+                "Future dates are not allowed."
+            ),
+        )
+
+    # Validate date of birth and calculate age.
+    try:
+        dob = date.fromisoformat(date_of_birth.strip())
+        age = calculate_age(dob.isoformat())
+    except (TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid date of birth. Future dates are not allowed.",
+        ) from error
+
+    service_department = list(dict.fromkeys(
+        department.strip()
+        for department in service_department
+        if department.strip()
+    ))
+    if not set(service_department).issubset(set(DEPARTMENTS)):
+        raise HTTPException(
+            status_code=400,
+            detail="Select valid service departments.",
+        )
+
+    age_group = age_group.strip()
+    if age_group not in AGE_GROUPS:
+        raise HTTPException(
+            status_code=400,
+            detail="Select a valid age group.",
         )
 
     # 3. Check whether this Telegram account already exists.
@@ -432,6 +530,10 @@ async def register_student(
             "phone_number": phone,
             "current_address": address,
             "registration_date": registration_date,
+            "service_start_date": service_start.isoformat(),
+            "service_department": service_department or None,
+            "date_of_birth": dob.isoformat(),
+            "age_group": age_group,
             "telegram_user_id": telegram_id,
             "telegram_chat_id": telegram_id,
             "telegram_username": telegram_user.get("username") or "",
@@ -440,6 +542,7 @@ async def register_student(
         }
 
         created_student = create_student(student_data)
+        created_student["age"] = age
 
     except Exception as error:
         # Remove the uploaded photo if the database insert fails.
@@ -477,6 +580,11 @@ async def register_student(
             "phone": created_student["phone"],
             "address": created_student["address"],
             "language": created_student["language"],
+            "service_start_date": created_student["service_start_date"],
+            "service_department": service_department,
+            "date_of_birth": created_student["date_of_birth"],
+            "age_group": created_student["age_group"],
+            "age": created_student["age"],
         },
     }
 

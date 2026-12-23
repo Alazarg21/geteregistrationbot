@@ -3,13 +3,14 @@ import os
 import re
 import logging
 import asyncio
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from io import BytesIO
 
 from dotenv import load_dotenv
 from supabase_db import (
+    DEPARTMENTS,
     create_student,
     list_students,
     get_student as db_get_student,
@@ -18,6 +19,7 @@ from supabase_db import (
     delete_student as db_delete_student,
     get_all_student_rows,
     download_student_photo,
+    normalize_departments,
 )
 from openpyxl import Workbook
 from openpyxl.drawing.image import Image as ExcelImage
@@ -114,6 +116,10 @@ BASE_HEADERS = [
     "Phone Number",
     "Current Address",
     "Registration Date",
+    "Service Start Date",
+    "Service Department",
+    "Date of Birth",
+    "Age Group",
 ]
 
 TELEGRAM_HEADERS = [
@@ -125,6 +131,8 @@ TELEGRAM_HEADERS = [
 ]
 
 HEADERS = BASE_HEADERS + TELEGRAM_HEADERS
+
+AGE_GROUPS = {"ዓበይቲ", "ማእከለዎት"}
 
 
 # ---------------------------------------------------------
@@ -140,8 +148,12 @@ HEADERS = BASE_HEADERS + TELEGRAM_HEADERS
     REGISTER_NAME,
     REGISTER_PHONE,
     REGISTER_ADDRESS,
+    REGISTER_SERVICE_START_DATE,
+    REGISTER_DATE_OF_BIRTH,
+    REGISTER_SERVICE_DEPARTMENT,
+    REGISTER_AGE_GROUP,
     REGISTER_LANGUAGE,
-) = range(9)
+) = range(13)
 
 
 # =========================================================
@@ -474,11 +486,26 @@ async def admin_menu_callback(
 # =========================================================
 
 def format_student_admin(student):
+    departments = student.get("service_department") or []
+    if isinstance(departments, str):
+        departments = [departments] if departments.strip() else []
+    department_text = (
+        ", ".join(departments)
+        if departments
+        else "Not specified"
+    )
+
     return (
         f"ID: {student['id']}\n"
         f"Name: {student['name']}\n"
         f"Phone: {student['phone']}\n"
         f"Address: {student['address']}\n"
+        "Service Start Date: "
+        f"{student.get('service_start_date') or 'Not specified'}\n"
+        f"Service Department: {department_text}\n"
+        "Date of Birth: "
+        f"{student.get('date_of_birth') or 'Not specified'}\n"
+        f"Age Group: {student.get('age_group') or 'Not specified'}\n"
         f"Telegram: {student['telegram_username']}\n"
         f"Language: {student['language']}\n"
         f"Photo: {student['photo_status']}\n"
@@ -935,12 +962,19 @@ async def send_export(message):
         failed_count = 0
 
         for row in rows:
+            departments = normalize_departments(
+                row.get("service_department")
+            )
             values = {
                 "Student ID": row.get("student_id"),
                 "Full Name": row.get("full_name"),
                 "Phone Number": row.get("phone_number"),
                 "Current Address": row.get("current_address"),
                 "Registration Date": row.get("registration_date"),
+                "Service Start Date": row.get("service_start_date"),
+                "Service Department": ", ".join(departments),
+                "Date of Birth": row.get("date_of_birth"),
+                "Age Group": row.get("age_group"),
                 "Telegram User ID": row.get("telegram_user_id"),
                 "Telegram Chat ID": row.get("telegram_chat_id"),
                 "Telegram Username": row.get("telegram_username"),
@@ -1316,6 +1350,10 @@ def clear_register_data(context):
         "register_name",
         "register_phone",
         "register_address",
+        "register_service_start_date",
+        "register_date_of_birth",
+        "register_service_department",
+        "register_age_group",
         "register_language",
     ):
         context.user_data.pop(key, None)
@@ -1409,6 +1447,140 @@ async def receive_register_address(
     context.user_data["register_address"] = address
 
     await update.effective_message.reply_text(
+        "Enter the student's service start date (YYYY-MM-DD):"
+    )
+
+    return REGISTER_SERVICE_START_DATE
+
+
+async def receive_register_service_start_date(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    try:
+        service_start_date = date.fromisoformat(
+            clean_text(update.effective_message.text)
+        )
+        today = datetime.now(
+            ZoneInfo("Africa/Addis_Ababa")
+        ).date()
+        if service_start_date > today:
+            raise ValueError
+    except (TypeError, ValueError):
+        await update.effective_message.reply_text(
+            "Enter a valid service start date in YYYY-MM-DD format. "
+            "Future dates are not allowed."
+        )
+        return REGISTER_SERVICE_START_DATE
+
+    context.user_data["register_service_start_date"] = (
+        service_start_date.isoformat()
+    )
+
+    await update.effective_message.reply_text(
+        "Enter the student's date of birth (YYYY-MM-DD):"
+    )
+
+    return REGISTER_DATE_OF_BIRTH
+
+
+async def receive_register_date_of_birth(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    try:
+        date_of_birth = date.fromisoformat(
+            clean_text(update.effective_message.text)
+        )
+        today = datetime.now(
+            ZoneInfo("Africa/Addis_Ababa")
+        ).date()
+        if date_of_birth > today:
+            raise ValueError
+    except (TypeError, ValueError):
+        await update.effective_message.reply_text(
+            "Enter a valid date of birth in YYYY-MM-DD format. "
+            "Future dates are not allowed."
+        )
+        return REGISTER_DATE_OF_BIRTH
+
+    context.user_data["register_date_of_birth"] = (
+        date_of_birth.isoformat()
+    )
+
+    department_options = ", ".join(DEPARTMENTS)
+    await update.effective_message.reply_text(
+        "Enter the student's service department(s), separated by commas:\n"
+        f"{department_options}\n\n"
+        "Type none if no department applies."
+    )
+
+    return REGISTER_SERVICE_DEPARTMENT
+
+
+async def receive_register_service_department(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    department_text = clean_text(update.effective_message.text)
+    departments = (
+        []
+        if department_text.casefold() in {"", "none", "skip"}
+        else normalize_departments(department_text.split(","))
+    )
+    invalid_departments = [
+        department
+        for department in departments
+        if department not in DEPARTMENTS
+    ]
+
+    if invalid_departments:
+        await update.effective_message.reply_text(
+            "Select valid service departments separated by commas:\n"
+            f"{', '.join(DEPARTMENTS)}\n\n"
+            "Type none if no department applies."
+        )
+        return REGISTER_SERVICE_DEPARTMENT
+
+    context.user_data["register_service_department"] = departments
+
+    await update.effective_message.reply_text(
+        "Enter the student's age group:\n"
+        "ዓበይቲ — Adults\n"
+        "ማእከለዎት — Youth"
+    )
+
+    return REGISTER_AGE_GROUP
+
+
+async def receive_register_age_group(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    age_group = clean_text(update.effective_message.text)
+    if age_group not in AGE_GROUPS:
+        await update.effective_message.reply_text(
+            "Enter one of the listed age groups:\n"
+            "ዓበይቲ — Adults\n"
+            "ማእከለዎት — Youth"
+        )
+        return REGISTER_AGE_GROUP
+
+    context.user_data["register_age_group"] = age_group
+
+    await update.effective_message.reply_text(
         "Enter the student's language code:\n"
         "en — English\n"
         "am — Amharic\n"
@@ -1452,6 +1624,16 @@ async def receive_register_language(
         "registration_date": datetime.now(
             ZoneInfo("Africa/Addis_Ababa")
         ).isoformat(),
+        "service_start_date": context.user_data.get(
+            "register_service_start_date"
+        ),
+        "service_department": context.user_data.get(
+            "register_service_department"
+        ) or None,
+        "date_of_birth": context.user_data.get(
+            "register_date_of_birth"
+        ),
+        "age_group": context.user_data.get("register_age_group"),
         "telegram_user_id": None,
         "telegram_chat_id": None,
         "telegram_username": "",
@@ -1464,6 +1646,9 @@ async def receive_register_language(
             student_data["full_name"],
             student_data["phone_number"],
             student_data["current_address"],
+            student_data["service_start_date"],
+            student_data["date_of_birth"],
+            student_data["age_group"],
         )
     ):
         clear_register_data(context)
@@ -1510,6 +1695,10 @@ async def cancel(
         "register_name",
         "register_phone",
         "register_address",
+        "register_service_start_date",
+        "register_date_of_birth",
+        "register_service_department",
+        "register_age_group",
         "register_language",
         "delete_student_id",
         "delete_student_name",
@@ -1699,6 +1888,30 @@ def main():
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
                     receive_register_address,
+                ),
+            ],
+            REGISTER_SERVICE_START_DATE: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    receive_register_service_start_date,
+                ),
+            ],
+            REGISTER_DATE_OF_BIRTH: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    receive_register_date_of_birth,
+                ),
+            ],
+            REGISTER_SERVICE_DEPARTMENT: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    receive_register_service_department,
+                ),
+            ],
+            REGISTER_AGE_GROUP: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    receive_register_age_group,
                 ),
             ],
             REGISTER_LANGUAGE: [

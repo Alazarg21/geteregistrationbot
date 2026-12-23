@@ -64,7 +64,7 @@ const translations = {
     successText: "Your information has been saved successfully.",
     studentId: "Your student ID",
     backHome: "Back to home",
-    required: "Please fill in your name, phone number, and address.",
+    required: "Please complete all required fields.",
     telegramRequired: "Please open this application through the Gete Telegram bot.",
     photoInvalid: "Please select a JPG, PNG, or WEBP image smaller than 5 MB.",
     networkError: "Unable to connect to the registration server. Please try again.",
@@ -72,6 +72,15 @@ const translations = {
     school: "Gete Sunday School",
     secure: "A place to learn, grow, and serve",
     menu: "Menu",
+    serviceStartDate: "Service start date",
+    serviceDepartment: "Service department (optional)",
+    selectDepartments: "Select all departments that apply",
+    dateOfBirth: "Date of birth",
+    ageGroup: "Age group",
+    adults: "ዓበይቲ",
+    youth: "ማእከለዎት",
+    age: "Age",
+    notProvided: "Not provided",
   },
   am: {
     welcome: "ወደ ጌቴ እንኳን በደህና መጡ",
@@ -111,7 +120,7 @@ const translations = {
     successText: "መረጃዎ በተሳካ ሁኔታ ተቀምጧል።",
     studentId: "የተማሪ መለያ ቁጥር",
     backHome: "ወደ መነሻ",
-    required: "እባክዎ ስም፣ ስልክ ቁጥር እና አድራሻ ይሙሉ።",
+    required: "እባክዎ ሁሉንም አስፈላጊ መረጃዎች ይሙሉ።",
     telegramRequired: "እባክዎ ይህን መተግበሪያ በጌቴ ቴሌግራም ቦት በኩል ይክፈቱ።",
     photoInvalid: "እባክዎ JPG፣ PNG ወይም WEBP ፎቶ ከ5 MB ያነሰ ይምረጡ።",
     networkError: "ከምዝገባ ሰርቨር ጋር መገናኘት አልተቻለም። እንደገና ይሞክሩ።",
@@ -119,6 +128,15 @@ const translations = {
     school: "ጌቴ እሁድ ትምህርት ቤት",
     secure: "ለመማር፣ ለማደግ እና ለማገልገል ቦታ",
     menu: "ምናሌ",
+    serviceStartDate: "የአገልግሎት መጀመሪያ ቀን",
+    serviceDepartment: "የአገልግሎት ክፍል (አማራጭ)",
+    selectDepartments: "የሚያገለግሉባቸውን ክፍሎች ይምረጡ",
+    dateOfBirth: "የትውልድ ቀን",
+    ageGroup: "የዕድሜ ቡድን",
+    adults: "ዓበይቲ",
+    youth: "ማእከለዎት",
+    age: "ዕድሜ",
+    notProvided: "አልተገለጸም",
   },
   ti: {
     welcome: "ናብ ጌቴ ብደሓን ምጹ",
@@ -158,7 +176,7 @@ const translations = {
     successText: "ሓበሬታኹም ብዓወት ተቐሚጡ ኣሎ።",
     studentId: "መለለዪ ተማሃራይ",
     backHome: "ናብ መበገሲ",
-    required: "በጃኹም ስም፣ ቁጽሪ ተሌፎንን ኣድራሻን ምልኡ።",
+    required: "በጃኹም ኩሉ ኣድላዪ ሓበሬታ ምልኡ።",
     telegramRequired: "በጃኹም እዚ መተግበሪ ብጌቴ ቴሌግራም ቦት ክፈትዎ።",
     photoInvalid: "በጃኹም JPG፣ PNG ወይ WEBP ፎቶ ካብ 5 MB ዝነኣሰ ምረጹ።",
     networkError: "ምስ ሰርቨር ምዝገባ ምትእስሳር ኣይተኻእለን። እንደገና ፈትኑ።",
@@ -166,6 +184,15 @@ const translations = {
     school: "ጌቴ ቤት ትምህርቲ ሰንበት",
     secure: "ንምምሃር፣ ንምዕባይን ንምግልጋልን ቦታ",
     menu: "ምናሌ",
+    serviceStartDate: "መዓዝ ጀሚሩ",
+    serviceDepartment: "ኣገልግሎት ክፍሊ (ኣማራጺ)",
+    selectDepartments: "ዝምልከቱኹም ክፍልታት ምረጹ",
+    dateOfBirth: "ዝተወለደሉ ዕለት",
+    ageGroup: "ዓበይቲ ወይስ ማእከለዎት",
+    adults: "ዓበይቲ",
+    youth: "ማእከለዎት",
+    age: "ዕድመ",
+    notProvided: "ኣይተገለጸን",
   },
 };
 
@@ -173,6 +200,10 @@ type StudentForm = {
   name: string;
   phone: string;
   address: string;
+  serviceDepartment: string[];
+  serviceStartDate: string;
+  dateOfBirth: string;
+  ageGroup: string;
 };
 
 type RegistrationResponse = {
@@ -185,6 +216,11 @@ type RegistrationResponse = {
     phone: string;
     address: string;
     language: Language;
+    service_start_date: string;
+    service_department: string[];
+    date_of_birth: string;
+    age_group: string;
+    age: number;
   };
 };
 
@@ -196,11 +232,20 @@ type StudentProfile = {
   language: Language;
   date?: string | null;
   photo_url?: string | null;
+  service_start_date?: string | null;
+  service_department?: string[] | null;
+  date_of_birth?: string | null;
+  age_group?: string | null;
+  age?: number | null;
+};
+
+type ProfileStudent = Omit<StudentProfile, "service_department"> & {
+  service_department?: string[] | string | null;
 };
 
 type ProfileResponse = {
   registered: boolean;
-  student: StudentProfile | null;
+  student: ProfileStudent | null;
   detail?: string;
 };
 
@@ -227,6 +272,10 @@ function App() {
     name: "",
     phone: "",
     address: "",
+    serviceDepartment: [],
+    serviceStartDate: "",
+    dateOfBirth: "",
+    ageGroup: "",
   });
 
   const [photo, setPhoto] = useState<string | null>(null);
@@ -308,13 +357,27 @@ function App() {
 
         if (result.registered && result.student) {
           const student = result.student;
+          const serviceDepartment = Array.isArray(
+            student.service_department
+          )
+            ? student.service_department
+            : student.service_department
+              ? [student.service_department]
+              : [];
 
-          setStudentProfile(student);
+          setStudentProfile({
+            ...student,
+            service_department: serviceDepartment,
+          });
 
           setForm({
             name: student.name || "",
             phone: student.phone || "",
             address: student.address || "",
+            serviceDepartment,
+            serviceStartDate: student.service_start_date || "",
+            dateOfBirth: student.date_of_birth || "",
+            ageGroup: student.age_group || "",
           });
 
           setRegisteredStudentId(student.id);
@@ -359,8 +422,22 @@ function App() {
     };
   }, [telegramUser]);
 
-  function updateForm(field: keyof StudentForm, value: string) {
+  function updateForm<K extends keyof StudentForm>(
+    field: K,
+    value: StudentForm[K]
+  ) {
     setForm((previous) => ({ ...previous, [field]: value }));
+  }
+
+  function toggleDepartment(department: string) {
+    setForm((previous) => ({
+      ...previous,
+      serviceDepartment: previous.serviceDepartment.includes(department)
+        ? previous.serviceDepartment.filter(
+            (item) => item !== department
+          )
+        : [...previous.serviceDepartment, department],
+    }));
   }
 
   function handlePhoto(file?: File) {
@@ -464,7 +541,14 @@ function App() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!form.name.trim() || !form.phone.trim() || !form.address.trim()) {
+    if (
+      !form.name.trim() ||
+      !form.phone.trim() ||
+      !form.address.trim() ||
+      !form.serviceStartDate ||
+      !form.dateOfBirth ||
+      !form.ageGroup
+    ) {
       setError(t.required);
       return;
     }
@@ -485,6 +569,15 @@ function App() {
       registrationData.append("name", form.name.trim());
       registrationData.append("phone", form.phone.trim());
       registrationData.append("address", form.address.trim());
+      registrationData.append(
+        "service_start_date",
+        form.serviceStartDate
+      );
+      registrationData.append("date_of_birth", form.dateOfBirth);
+      registrationData.append("age_group", form.ageGroup);
+      form.serviceDepartment.forEach((department) => {
+        registrationData.append("service_department", department);
+      });
       registrationData.append("language", language);
 
       if (photoFile) {
@@ -524,6 +617,11 @@ function App() {
         phone: result.student.phone,
         address: result.student.address,
         language: result.student.language,
+        service_start_date: form.serviceStartDate,
+        service_department: form.serviceDepartment,
+        date_of_birth: form.dateOfBirth,
+        age_group: form.ageGroup,
+        age: result.student.age,
       });
 
       setSubmitted(true);
@@ -764,6 +862,85 @@ function App() {
                     />
                   </label>
 
+                  <div className="field-label department-field">
+                    <span>{t.serviceDepartment}</span>
+                    <p className="field-hint">
+                      {t.selectDepartments}
+                    </p>
+                    <div className="department-options">
+                      {[
+                        "ትምህርቲ",
+                        "መዝሙር",
+                        "ልምዓት",
+                        "ስነ ጽሑፍ",
+                        "መርኃግብሪ",
+                        "ርክብ",
+                        "ንብረት",
+                      ].map((department) => (
+                        <label
+                          key={department}
+                          className="department-option"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={form.serviceDepartment.includes(
+                              department
+                            )}
+                            onChange={() =>
+                              toggleDepartment(department)
+                            }
+                          />
+                          <span>{department}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="field-label">
+                    {t.serviceStartDate}
+                    <input
+                      type="date"
+                      value={form.serviceStartDate}
+                      max={new Date().toLocaleDateString("en-CA", {
+                        timeZone: "Africa/Addis_Ababa",
+                      })}
+                      onChange={(e) =>
+                        updateForm("serviceStartDate", e.target.value)
+                      }
+                      required
+                    />
+                  </label>
+
+                  <label className="field-label">
+                    {t.dateOfBirth}
+                    <input
+                      type="date"
+                      value={form.dateOfBirth}
+                      max={new Date().toLocaleDateString("en-CA", {
+                        timeZone: "Africa/Addis_Ababa",
+                      })}
+                      onChange={(e) =>
+                        updateForm("dateOfBirth", e.target.value)
+                      }
+                      required
+                    />
+                  </label>
+
+                  <label className="field-label">
+                    {t.ageGroup}
+                    <select
+                      value={form.ageGroup}
+                      onChange={(e) =>
+                        updateForm("ageGroup", e.target.value)
+                      }
+                      required
+                    >
+                      <option value="">{t.ageGroup}</option>
+                      <option value="ዓበይቲ">{t.adults}</option>
+                      <option value="ማእከለዎት">{t.youth}</option>
+                    </select>
+                  </label>
+
                   <div className="field-label">
                     {t.photo}
                     <p className="field-hint">{t.photoHint}</p>
@@ -934,6 +1111,43 @@ function App() {
                 <div className="profile-detail">
                   <MapPin size={17} />
                   <span>{studentProfile?.address || form.address}</span>
+                </div>
+
+                <div className="profile-detail">
+                  <span>
+                    {t.serviceStartDate}:{" "}
+                    {studentProfile?.service_start_date || t.notProvided}
+                  </span>
+                </div>
+
+                <div className="profile-detail">
+                  <span>
+                    {t.serviceDepartment}:{" "}
+                    {studentProfile?.service_department?.length
+                      ? studentProfile.service_department.join(", ")
+                      : t.notProvided}
+                  </span>
+                </div>
+
+                <div className="profile-detail">
+                  <span>
+                    {t.dateOfBirth}:{" "}
+                    {studentProfile?.date_of_birth || t.notProvided}
+                  </span>
+                </div>
+
+                <div className="profile-detail">
+                  <span>
+                    {t.ageGroup}:{" "}
+                    {studentProfile?.age_group || t.notProvided}
+                  </span>
+                </div>
+
+                <div className="profile-detail">
+                  <span>
+                    {t.age}:{" "}
+                    {studentProfile?.age ?? t.notProvided}
+                  </span>
                 </div>
 
                 <p className="profile-note">{t.successText}</p>
