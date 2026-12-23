@@ -36,3 +36,7 @@ miniapp/backend/.venv/
 
 # Local student workbook backups
 students-backup-*.xlsx
+
+# Local source-code backups
+*.backup
+*.backup.*
