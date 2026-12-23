@@ -265,7 +265,7 @@ function App() {
   }, []);
 
   const [page, setPage] = useState<Page>("home");
-  const [language, setLanguage] = useState<Language>("en");
+  const [language, setLanguage] = useState<Language>("ti");
   const [showLanguages, setShowLanguages] = useState(false);
 
   const [form, setForm] = useState<StudentForm>({

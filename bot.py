@@ -1605,13 +1605,16 @@ async def receive_register_language(
         "ti": "ti",
         "tigrinya": "ti",
     }
-    language = language_options.get(
-        update.effective_message.text.strip().casefold()
-    )
+
+    language_input = update.effective_message.text.strip().casefold()
+
+    # Default to Tigrinya when the admin presses Enter
+    language = language_options.get(language_input) if language_input else "ti"
 
     if not language:
         await update.effective_message.reply_text(
-            "Enter en, am, or ti for the student's language."
+            "Invalid language. Enter en, am, or ti.\n"
+            "Press Enter for Tigrinya."
         )
         return REGISTER_LANGUAGE
 
