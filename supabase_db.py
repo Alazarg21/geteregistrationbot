@@ -19,6 +19,18 @@ SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 TABLE_NAME = "students"
 STORAGE_BUCKET = "student-photos"
 
+# --------------------------------------------------
+# ALLOWED STUDENT CLASSES
+# --------------------------------------------------
+
+STUDENT_CLASSES = [
+    "1ይ ዓመት",
+    "2ይ ዓመት",
+    "3ይ ዓመት",
+    "4ይ ዓመት",
+    "ነባር ኣባል",
+]
+
 if not SUPABASE_URL:
     raise RuntimeError("SUPABASE_URL is missing from .env")
 
@@ -112,6 +124,7 @@ def normalize_student(row):
         ),
         "date_of_birth": row.get("date_of_birth"),
         "age_group": row.get("age_group"),
+        "student_class": row.get("student_class"),
         "telegram_user_id": row.get("telegram_user_id"),
         "chat_id": row.get("telegram_chat_id"),
         "telegram_username": row.get("telegram_username") or "Not set",
@@ -292,6 +305,7 @@ def create_student(student_data):
         "service_department",
         "date_of_birth",
         "age_group",
+        "student_class",
     }
 
     data = {
@@ -317,6 +331,14 @@ def create_student(student_data):
         )
 
     data["service_department"] = departments or None
+
+    # Required student class.
+    student_class = str(data.get("student_class") or "").strip()
+
+    if student_class not in STUDENT_CLASSES:
+        raise ValueError("Please select a valid student class.")
+
+    data["student_class"] = student_class
 
     response = (
         supabase.table(TABLE_NAME)

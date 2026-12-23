@@ -27,6 +27,7 @@ from PIL import Image, UnidentifiedImageError
 from auth import validate_telegram_init_data
 from supabase_db import (
     DEPARTMENTS,
+    STUDENT_CLASSES,
     supabase,
     STORAGE_BUCKET,
     count_students,
@@ -305,6 +306,7 @@ def get_my_student_profile(
                 "service_department": student.get("service_department") or [],
                 "date_of_birth": student.get("date_of_birth"),
                 "age_group": student.get("age_group"),
+                "student_class": student.get("student_class"),
                 "age": student.get("age"),
             },
         }
@@ -331,6 +333,7 @@ async def register_student(
     service_department: list[str] = Form(default=[]),
     date_of_birth: str = Form(...),
     age_group: str = Form(...),
+    student_class: str = Form(...),
     language: str = Form("ti"),
     photo: UploadFile | None = File(None),
     init_data: str = Header(
@@ -420,6 +423,14 @@ async def register_student(
         raise HTTPException(
             status_code=400,
             detail="Select a valid age group.",
+        )
+
+    student_class = student_class.strip()
+
+    if student_class not in STUDENT_CLASSES:
+        raise HTTPException(
+            status_code=400,
+            detail="Select a valid student class.",
         )
 
     # 3. Check whether this Telegram account already exists.
@@ -534,6 +545,7 @@ async def register_student(
             "service_department": service_department or None,
             "date_of_birth": dob.isoformat(),
             "age_group": age_group,
+            "student_class": student_class,
             "telegram_user_id": telegram_id,
             "telegram_chat_id": telegram_id,
             "telegram_username": telegram_user.get("username") or "",
@@ -584,6 +596,7 @@ async def register_student(
             "service_department": service_department,
             "date_of_birth": created_student["date_of_birth"],
             "age_group": created_student["age_group"],
+            "student_class": created_student["student_class"],
             "age": created_student["age"],
         },
     }

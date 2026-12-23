@@ -21,6 +21,14 @@ import "./App.css";
 type Language = "en" | "am" | "ti";
 type Page = "home" | "register" | "profile";
 
+const STUDENT_CLASSES = [
+  "1ይ ዓመት",
+  "2ይ ዓመት",
+  "3ይ ዓመት",
+  "4ይ ዓመት",
+  "ነባር ኣባል",
+];
+
 const API_URL = (
   import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
 ).replace(/\/$/, "");
@@ -77,6 +85,8 @@ const translations = {
     selectDepartments: "Select all departments that apply",
     dateOfBirth: "Date of birth",
     ageGroup: "Age group",
+    studentClass: "Class (ዓመት)",
+    selectStudentClass: "Select your class",
     adults: "ዓበይቲ",
     youth: "ማእከለዎት",
     age: "Age",
@@ -133,6 +143,8 @@ const translations = {
     selectDepartments: "የሚያገለግሉባቸውን ክፍሎች ይምረጡ",
     dateOfBirth: "የትውልድ ቀን",
     ageGroup: "የዕድሜ ቡድን",
+    studentClass: "ክፍል (ዓመት)",
+    selectStudentClass: "ክፍልዎን ይምረጡ",
     adults: "ዓበይቲ",
     youth: "ማእከለዎት",
     age: "ዕድሜ",
@@ -189,6 +201,8 @@ const translations = {
     selectDepartments: "ዝምልከቱኹም ክፍልታት ምረጹ",
     dateOfBirth: "ዝተወለደሉ ዕለት",
     ageGroup: "ዓበይቲ ወይስ ማእከለዎት",
+    studentClass: "ዓመት",
+    selectStudentClass: "ዓመት ምረጹ",
     adults: "ዓበይቲ",
     youth: "ማእከለዎት",
     age: "ዕድመ",
@@ -204,6 +218,7 @@ type StudentForm = {
   serviceStartDate: string;
   dateOfBirth: string;
   ageGroup: string;
+  studentClass: string;
 };
 
 type RegistrationResponse = {
@@ -220,6 +235,7 @@ type RegistrationResponse = {
     service_department: string[];
     date_of_birth: string;
     age_group: string;
+    student_class: string;
     age: number;
   };
 };
@@ -236,6 +252,7 @@ type StudentProfile = {
   service_department?: string[] | null;
   date_of_birth?: string | null;
   age_group?: string | null;
+  student_class?: string | null;
   age?: number | null;
 };
 
@@ -276,6 +293,7 @@ function App() {
     serviceStartDate: "",
     dateOfBirth: "",
     ageGroup: "",
+    studentClass: "",
   });
 
   const [photo, setPhoto] = useState<string | null>(null);
@@ -378,6 +396,7 @@ function App() {
             serviceStartDate: student.service_start_date || "",
             dateOfBirth: student.date_of_birth || "",
             ageGroup: student.age_group || "",
+            studentClass: student.student_class || "",
           });
 
           setRegisteredStudentId(student.id);
@@ -547,7 +566,8 @@ function App() {
       !form.address.trim() ||
       !form.serviceStartDate ||
       !form.dateOfBirth ||
-      !form.ageGroup
+      !form.ageGroup ||
+      !form.studentClass
     ) {
       setError(t.required);
       return;
@@ -575,6 +595,7 @@ function App() {
       );
       registrationData.append("date_of_birth", form.dateOfBirth);
       registrationData.append("age_group", form.ageGroup);
+      registrationData.append("student_class", form.studentClass);
       form.serviceDepartment.forEach((department) => {
         registrationData.append("service_department", department);
       });
@@ -621,6 +642,7 @@ function App() {
         service_department: form.serviceDepartment,
         date_of_birth: form.dateOfBirth,
         age_group: form.ageGroup,
+        student_class: result.student.student_class,
         age: result.student.age,
       });
 
@@ -941,6 +963,25 @@ function App() {
                     </select>
                   </label>
 
+                  <label className="field-label">
+                    {t.studentClass}
+                    <select
+                      value={form.studentClass}
+                      onChange={(e) =>
+                        updateForm("studentClass", e.target.value)
+                      }
+                      required
+                    >
+                      <option value="">{t.selectStudentClass}</option>
+
+                      {STUDENT_CLASSES.map((studentClass) => (
+                        <option key={studentClass} value={studentClass}>
+                          {studentClass}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
                   <div className="field-label">
                     {t.photo}
                     <p className="field-hint">{t.photoHint}</p>
@@ -1140,6 +1181,13 @@ function App() {
                   <span>
                     {t.ageGroup}:{" "}
                     {studentProfile?.age_group || t.notProvided}
+                  </span>
+                </div>
+
+                <div className="profile-detail">
+                  <span>
+                    {t.studentClass}:{" "}
+                    {studentProfile?.student_class || t.notProvided}
                   </span>
                 </div>
 

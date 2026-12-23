@@ -11,6 +11,7 @@ from io import BytesIO
 from dotenv import load_dotenv
 from supabase_db import (
     DEPARTMENTS,
+    STUDENT_CLASSES,
     create_student,
     list_students,
     get_student as db_get_student,
@@ -120,6 +121,7 @@ BASE_HEADERS = [
     "Service Department",
     "Date of Birth",
     "Age Group",
+    "Student Class",
 ]
 
 TELEGRAM_HEADERS = [
@@ -152,8 +154,9 @@ AGE_GROUPS = {"ዓበይቲ", "ማእከለዎት"}
     REGISTER_DATE_OF_BIRTH,
     REGISTER_SERVICE_DEPARTMENT,
     REGISTER_AGE_GROUP,
+    REGISTER_STUDENT_CLASS,
     REGISTER_LANGUAGE,
-) = range(13)
+) = range(14)
 
 
 # =========================================================
@@ -506,6 +509,7 @@ def format_student_admin(student):
         "Date of Birth: "
         f"{student.get('date_of_birth') or 'Not specified'}\n"
         f"Age Group: {student.get('age_group') or 'Not specified'}\n"
+        f"Student Class: {student.get('student_class') or 'Not specified'}\n"
         f"Telegram: {student['telegram_username']}\n"
         f"Language: {student['language']}\n"
         f"Photo: {student['photo_status']}\n"
@@ -975,6 +979,7 @@ async def send_export(message):
                 "Service Department": ", ".join(departments),
                 "Date of Birth": row.get("date_of_birth"),
                 "Age Group": row.get("age_group"),
+                "Student Class": row.get("student_class"),
                 "Telegram User ID": row.get("telegram_user_id"),
                 "Telegram Chat ID": row.get("telegram_chat_id"),
                 "Telegram Username": row.get("telegram_username"),
@@ -1354,6 +1359,7 @@ def clear_register_data(context):
         "register_date_of_birth",
         "register_service_department",
         "register_age_group",
+        "register_student_class",
         "register_language",
     ):
         context.user_data.pop(key, None)
@@ -1580,6 +1586,68 @@ async def receive_register_age_group(
 
     context.user_data["register_age_group"] = age_group
 
+    class_options = "\n".join(
+        f"{index}. {student_class}"
+        for index, student_class in enumerate(
+            STUDENT_CLASSES,
+            start=1,
+        )
+    )
+
+    await update.effective_message.reply_text(
+        "Select the student's class (ዓመት):\n\n"
+        f"{class_options}\n\n"
+        "Enter a number from 1 to 5 or the exact class name."
+    )
+
+    return REGISTER_STUDENT_CLASS
+
+
+async def receive_register_student_class(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not await admin_only(update):
+        return ConversationHandler.END
+
+    class_input = clean_text(update.effective_message.text)
+
+    if class_input.isdigit():
+        class_index = int(class_input) - 1
+
+        if 0 <= class_index < len(STUDENT_CLASSES):
+            student_class = STUDENT_CLASSES[class_index]
+        else:
+            student_class = None
+    else:
+        student_class = next(
+            (
+                option
+                for option in STUDENT_CLASSES
+                if option.casefold() == class_input.casefold()
+            ),
+            None,
+        )
+
+    if not student_class:
+        class_options = "\n".join(
+            f"{index}. {option}"
+            for index, option in enumerate(
+                STUDENT_CLASSES,
+                start=1,
+            )
+        )
+
+        await update.effective_message.reply_text(
+            "Invalid class. Please select one of these:\n\n"
+            f"{class_options}\n\n"
+            "Enter a number from 1 to 5 or the exact class name."
+        )
+
+        return REGISTER_STUDENT_CLASS
+
+    context.user_data["register_student_class"] = student_class
+
     await update.effective_message.reply_text(
         "Enter the student's language code:\n"
         "en — English\n"
@@ -1637,6 +1705,9 @@ async def receive_register_language(
             "register_date_of_birth"
         ),
         "age_group": context.user_data.get("register_age_group"),
+        "student_class": context.user_data.get(
+            "register_student_class"
+        ),
         "telegram_user_id": None,
         "telegram_chat_id": None,
         "telegram_username": "",
@@ -1652,6 +1723,7 @@ async def receive_register_language(
             student_data["service_start_date"],
             student_data["date_of_birth"],
             student_data["age_group"],
+            student_data["student_class"],
         )
     ):
         clear_register_data(context)
@@ -1702,6 +1774,7 @@ async def cancel(
         "register_date_of_birth",
         "register_service_department",
         "register_age_group",
+        "register_student_class",
         "register_language",
         "delete_student_id",
         "delete_student_name",
@@ -1915,6 +1988,12 @@ def main():
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
                     receive_register_age_group,
+                ),
+            ],
+            REGISTER_STUDENT_CLASS: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    receive_register_student_class,
                 ),
             ],
             REGISTER_LANGUAGE: [
