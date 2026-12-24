@@ -114,6 +114,7 @@ def normalize_student(row):
 
     return {
         "id": row.get("student_id"),
+        "formatted_student_id": row.get("formatted_student_id"),
         "name": row.get("full_name", ""),
         "phone": row.get("phone_number", ""),
         "address": row.get("current_address", ""),

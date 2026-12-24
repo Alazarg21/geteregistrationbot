@@ -227,6 +227,7 @@ type RegistrationResponse = {
   detail?: string;
   student?: {
     id: number;
+    formatted_student_id?: string | null;
     name: string;
     phone: string;
     address: string;
@@ -242,6 +243,7 @@ type RegistrationResponse = {
 
 type StudentProfile = {
   id: number;
+  formatted_student_id?: string | null;
   name: string;
   phone: string;
   address: string;
@@ -251,6 +253,7 @@ type StudentProfile = {
   service_start_date?: string | null;
   service_department?: string[] | null;
   date_of_birth?: string | null;
+  date_of_birth_ec?: string | null;
   age_group?: string | null;
   student_class?: string | null;
   age?: number | null;
@@ -301,7 +304,7 @@ function App() {
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [registeredStudentId, setRegisteredStudentId] =
-    useState<number | null>(null);
+    useState<string | null>(null);
   const [error, setError] = useState("");
 
   const [studentProfile, setStudentProfile] =
@@ -399,7 +402,9 @@ function App() {
             studentClass: student.student_class || "",
           });
 
-          setRegisteredStudentId(student.id);
+          setRegisteredStudentId(
+            student.formatted_student_id || String(student.id)
+          );
           setLanguage(
             ["en", "am", "ti"].includes(student.language)
               ? student.language
@@ -630,10 +635,13 @@ function App() {
         throw new Error(t.networkError);
       }
 
-      setRegisteredStudentId(result.student.id);
+      setRegisteredStudentId(
+        result.student.formatted_student_id || String(result.student.id)
+      );
 
       setStudentProfile({
         id: result.student.id,
+        formatted_student_id: result.student.formatted_student_id,
         name: result.student.name,
         phone: result.student.phone,
         address: result.student.address,
@@ -934,19 +942,20 @@ function App() {
                   </label>
 
                   <label className="field-label">
-                    {t.dateOfBirth}
-                    <input
-                      type="date"
-                      value={form.dateOfBirth}
-                      max={new Date().toLocaleDateString("en-CA", {
-                        timeZone: "Africa/Addis_Ababa",
-                      })}
-                      onChange={(e) =>
-                        updateForm("dateOfBirth", e.target.value)
-                      }
-                      required
-                    />
-                  </label>
+  {t.dateOfBirth} (E.C.)
+  <input
+    type="text"
+    inputMode="numeric"
+    placeholder="DD/MM/YYYY (e.g. 15/03/2018)"
+    value={form.dateOfBirth}
+    maxLength={10}
+    pattern="[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}"
+    onChange={(e) =>
+      updateForm("dateOfBirth", e.target.value)
+    }
+    required
+  />
+</label>
 
                   <label className="field-label">
                     {t.ageGroup}
@@ -1173,7 +1182,9 @@ function App() {
                 <div className="profile-detail">
                   <span>
                     {t.dateOfBirth}:{" "}
-                    {studentProfile?.date_of_birth || t.notProvided}
+                    {studentProfile?.date_of_birth_ec ||
+                      studentProfile?.date_of_birth ||
+                      t.notProvided}
                   </span>
                 </div>
 

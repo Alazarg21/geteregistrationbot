@@ -9,6 +9,10 @@ from pathlib import Path
 from io import BytesIO
 
 from dotenv import load_dotenv
+from ethiopian_calendar import (
+    parse_ethiopian_date,
+    gregorian_to_ethiopian,
+)
 from supabase_db import (
     DEPARTMENTS,
     STUDENT_CLASSES,
@@ -112,7 +116,8 @@ except ValueError as exc:
 
 
 BASE_HEADERS = [
-    "Student ID",
+    "Formatted Student ID",
+    "Database ID",
     "Full Name",
     "Phone Number",
     "Current Address",
@@ -499,7 +504,8 @@ def format_student_admin(student):
     )
 
     return (
-        f"ID: {student['id']}\n"
+        f"Student ID: {student.get('formatted_student_id') or student['id']}\n"
+        f"Database ID: {student['id']}\n"
         f"Name: {student['name']}\n"
         f"Phone: {student['phone']}\n"
         f"Address: {student['address']}\n"
@@ -970,7 +976,8 @@ async def send_export(message):
                 row.get("service_department")
             )
             values = {
-                "Student ID": row.get("student_id"),
+                "Formatted Student ID": row.get("formatted_student_id"),
+                "Database ID": row.get("student_id"),
                 "Full Name": row.get("full_name"),
                 "Phone Number": row.get("phone_number"),
                 "Current Address": row.get("current_address"),
@@ -1487,8 +1494,10 @@ async def receive_register_service_start_date(
     )
 
     await update.effective_message.reply_text(
-        "Enter the student's date of birth (YYYY-MM-DD):"
-    )
+    "Enter the student's date of birth in Ethiopian Calendar "
+    "(DD/MM/YYYY E.C.).\n"
+    "Example: 15/03/2018"
+)
 
     return REGISTER_DATE_OF_BIRTH
 
@@ -1501,9 +1510,9 @@ async def receive_register_date_of_birth(
         return ConversationHandler.END
 
     try:
-        date_of_birth = date.fromisoformat(
-            clean_text(update.effective_message.text)
-        )
+        date_of_birth = parse_ethiopian_date(
+    clean_text(update.effective_message.text)
+)
         today = datetime.now(
             ZoneInfo("Africa/Addis_Ababa")
         ).date()
@@ -1745,8 +1754,8 @@ async def receive_register_language(
     clear_register_data(context)
 
     await update.effective_message.reply_text(
-        "Student registered successfully.\n\n"
-        f"Student ID: {student['id']}\n"
+     "Student registered successfully.\n\n"
+        f"Student ID: {student.get('formatted_student_id') or student['id']}\n"
         f"Name: {student['name']}"
     )
 

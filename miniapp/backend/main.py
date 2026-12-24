@@ -13,6 +13,11 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from dotenv import load_dotenv
+from ethiopian_calendar import (
+    parse_ethiopian_date,
+    gregorian_to_ethiopian,
+    calculate_ethiopian_age,
+)
 from fastapi import (
     FastAPI,
     File,
@@ -54,16 +59,17 @@ AGE_GROUPS = {
 
 def calculate_age(date_of_birth):
     dob = date.fromisoformat(str(date_of_birth)[:10])
-    today = datetime.now(
-        ZoneInfo("Africa/Addis_Ababa")
-    ).date()
-    if dob > today:
-        raise ValueError("Date of birth cannot be in the future.")
-    return (
-        today.year
-        - dob.year
-        - ((today.month, today.day) < (dob.month, dob.day))
-    )
+    return calculate_ethiopian_age(dob)
+
+
+def format_ethiopian_date(value):
+    if not value:
+        return None
+
+    dob = date.fromisoformat(str(value)[:10])
+    year, month, day = gregorian_to_ethiopian(dob)
+
+    return f"{day:02d}/{month:02d}/{year}"
 
 
 ALLOWED_IMAGE_FORMATS = {
@@ -297,6 +303,7 @@ def get_my_student_profile(
             "registered": True,
             "student": {
                 "id": student["id"],
+                "formatted_student_id": student.get("formatted_student_id"),
                 "name": student["name"],
                 "phone": student["phone"],
                 "address": student["address"],
@@ -305,6 +312,9 @@ def get_my_student_profile(
                 "service_start_date": student.get("service_start_date"),
                 "service_department": student.get("service_department") or [],
                 "date_of_birth": student.get("date_of_birth"),
+                "date_of_birth_ec": format_ethiopian_date(
+                    student.get("date_of_birth")
+                ),
                 "age_group": student.get("age_group"),
                 "student_class": student.get("student_class"),
                 "age": student.get("age"),
@@ -397,14 +407,17 @@ async def register_student(
             ),
         )
 
-    # Validate date of birth and calculate age.
+    # Validate Ethiopian date of birth and calculate age.
     try:
-        dob = date.fromisoformat(date_of_birth.strip())
+        dob = parse_ethiopian_date(date_of_birth)
         age = calculate_age(dob.isoformat())
     except (TypeError, ValueError) as error:
         raise HTTPException(
             status_code=400,
-            detail="Enter a valid date of birth. Future dates are not allowed.",
+            detail=(
+                "Enter a valid Ethiopian date of birth "
+                "in DD/MM/YYYY format. Future dates are not allowed."
+            ),
         ) from error
 
     service_department = list(dict.fromkeys(
@@ -588,6 +601,7 @@ async def register_student(
         "message": "Student registration submitted successfully.",
         "student": {
             "id": created_student["id"],
+            "formatted_student_id": created_student.get("formatted_student_id"),
             "name": created_student["name"],
             "phone": created_student["phone"],
             "address": created_student["address"],
@@ -595,6 +609,9 @@ async def register_student(
             "service_start_date": created_student["service_start_date"],
             "service_department": service_department,
             "date_of_birth": created_student["date_of_birth"],
+            "date_of_birth_ec": format_ethiopian_date(
+                created_student["date_of_birth"]
+            ),
             "age_group": created_student["age_group"],
             "student_class": created_student["student_class"],
             "age": created_student["age"],
