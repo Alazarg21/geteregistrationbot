@@ -1,5 +1,4 @@
-
-import os
+﻿import os
 import re
 import logging
 import asyncio
@@ -493,6 +492,18 @@ async def admin_menu_callback(
 # STUDENT LIST
 # =========================================================
 
+def format_date_ec(value):
+    if not value:
+        return "Not specified"
+
+    try:
+        gregorian_date = date.fromisoformat(str(value)[:10])
+        year, month, day = gregorian_to_ethiopian(gregorian_date)
+        return f"{day:02d}/{month:02d}/{year}"
+    except (TypeError, ValueError):
+        return "Not specified"
+
+
 def format_student_admin(student):
     departments = student.get("service_department") or []
     if isinstance(departments, str):
@@ -509,17 +520,18 @@ def format_student_admin(student):
         f"Name: {student['name']}\n"
         f"Phone: {student['phone']}\n"
         f"Address: {student['address']}\n"
+        "Registration Date: "
+        f"{format_date_ec(student.get('date'))}\n"
         "Service Start Date: "
-        f"{student.get('service_start_date') or 'Not specified'}\n"
+        f"{format_date_ec(student.get('service_start_date'))}\n"
         f"Service Department: {department_text}\n"
         "Date of Birth: "
-        f"{student.get('date_of_birth') or 'Not specified'}\n"
+        f"{format_date_ec(student.get('date_of_birth'))}\n"
         f"Age Group: {student.get('age_group') or 'Not specified'}\n"
         f"Student Class: {student.get('student_class') or 'Not specified'}\n"
         f"Telegram: {student['telegram_username']}\n"
         f"Language: {student['language']}\n"
         f"Photo: {student['photo_status']}\n"
-        f"Registered: {student['date']}\n"
         "-------------------------"
     )
 
@@ -981,10 +993,16 @@ async def send_export(message):
                 "Full Name": row.get("full_name"),
                 "Phone Number": row.get("phone_number"),
                 "Current Address": row.get("current_address"),
-                "Registration Date": row.get("registration_date"),
-                "Service Start Date": row.get("service_start_date"),
+                "Registration Date": format_date_ec(
+                    row.get("registration_date")
+                ),
+                "Service Start Date": format_date_ec(
+                    row.get("service_start_date")
+                ),
                 "Service Department": ", ".join(departments),
-                "Date of Birth": row.get("date_of_birth"),
+                "Date of Birth": format_date_ec(
+                    row.get("date_of_birth")
+                ),
                 "Age Group": row.get("age_group"),
                 "Student Class": row.get("student_class"),
                 "Telegram User ID": row.get("telegram_user_id"),
@@ -1460,7 +1478,9 @@ async def receive_register_address(
     context.user_data["register_address"] = address
 
     await update.effective_message.reply_text(
-        "Enter the student's service start date (YYYY-MM-DD):"
+        "Enter the student's service start date in Ethiopian Calendar "
+        "(DD/MM/YYYY E.C.).\n"
+        "Example: 15/03/2018"
     )
 
     return REGISTER_SERVICE_START_DATE
@@ -1474,7 +1494,7 @@ async def receive_register_service_start_date(
         return ConversationHandler.END
 
     try:
-        service_start_date = date.fromisoformat(
+        service_start_date = parse_ethiopian_date(
             clean_text(update.effective_message.text)
         )
         today = datetime.now(
@@ -1484,7 +1504,7 @@ async def receive_register_service_start_date(
             raise ValueError
     except (TypeError, ValueError):
         await update.effective_message.reply_text(
-            "Enter a valid service start date in YYYY-MM-DD format. "
+            "Enter a valid service start date in DD/MM/YYYY Ethiopian Calendar format. "
             "Future dates are not allowed."
         )
         return REGISTER_SERVICE_START_DATE
@@ -1494,10 +1514,10 @@ async def receive_register_service_start_date(
     )
 
     await update.effective_message.reply_text(
-    "Enter the student's date of birth in Ethiopian Calendar "
-    "(DD/MM/YYYY E.C.).\n"
-    "Example: 15/03/2018"
-)
+        "Enter the student's date of birth in Ethiopian Calendar "
+        "(DD/MM/YYYY E.C.).\n"
+        "Example: 15/03/2018"
+    )
 
     return REGISTER_DATE_OF_BIRTH
 
@@ -1511,8 +1531,8 @@ async def receive_register_date_of_birth(
 
     try:
         date_of_birth = parse_ethiopian_date(
-    clean_text(update.effective_message.text)
-)
+            clean_text(update.effective_message.text)
+        )
         today = datetime.now(
             ZoneInfo("Africa/Addis_Ababa")
         ).date()
@@ -1520,7 +1540,7 @@ async def receive_register_date_of_birth(
             raise ValueError
     except (TypeError, ValueError):
         await update.effective_message.reply_text(
-            "Enter a valid date of birth in YYYY-MM-DD format. "
+            "Enter a valid date of birth in DD/MM/YYYY Ethiopian Calendar format. "
             "Future dates are not allowed."
         )
         return REGISTER_DATE_OF_BIRTH

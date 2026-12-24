@@ -309,7 +309,12 @@ def get_my_student_profile(
                 "address": student["address"],
                 "language": student["language"],
                 "photo_url": photo_url,
-                "service_start_date": student.get("service_start_date"),
+                "registration_date": format_ethiopian_date(
+                    student.get("registration_date")
+                ),
+                "service_start_date": format_ethiopian_date(
+                    student.get("service_start_date")
+                ),
                 "service_department": student.get("service_department") or [],
                 "date_of_birth": student.get("date_of_birth"),
                 "date_of_birth_ec": format_ethiopian_date(
@@ -388,9 +393,9 @@ async def register_student(
             detail="Unsupported registration language.",
         )
 
-    # Validate the service start date.
+    # Validate Ethiopian service start date.
     try:
-        service_start = date.fromisoformat(
+        service_start = parse_ethiopian_date(
             service_start_date.strip()
         )
         today = datetime.now(
@@ -402,8 +407,8 @@ async def register_student(
         raise HTTPException(
             status_code=400,
             detail=(
-                "Enter a valid service start date. "
-                "Future dates are not allowed."
+                "Enter a valid Ethiopian service start date "
+                "in DD/MM/YYYY format. Future dates are not allowed."
             ),
         )
 
@@ -606,7 +611,12 @@ async def register_student(
             "phone": created_student["phone"],
             "address": created_student["address"],
             "language": created_student["language"],
-            "service_start_date": created_student["service_start_date"],
+            "service_start_date": format_ethiopian_date(
+                created_student["service_start_date"]
+            ),
+            "registration_date": format_ethiopian_date(
+                created_student.get("registration_date") or registration_date
+            ),
             "service_department": service_department,
             "date_of_birth": created_student["date_of_birth"],
             "date_of_birth_ec": format_ethiopian_date(

@@ -232,8 +232,10 @@ type RegistrationResponse = {
     phone: string;
     address: string;
     language: Language;
+    registration_date?: string | null;
     service_start_date: string;
     service_department: string[];
+    date_of_birth_ec?: string | null;
     date_of_birth: string;
     age_group: string;
     student_class: string;
@@ -249,6 +251,7 @@ type StudentProfile = {
   address: string;
   language: Language;
   date?: string | null;
+  registration_date?: string | null;
   photo_url?: string | null;
   service_start_date?: string | null;
   service_department?: string[] | null;
@@ -397,7 +400,7 @@ function App() {
             address: student.address || "",
             serviceDepartment,
             serviceStartDate: student.service_start_date || "",
-            dateOfBirth: student.date_of_birth || "",
+            dateOfBirth: student.date_of_birth_ec || student.date_of_birth || "",
             ageGroup: student.age_group || "",
             studentClass: student.student_class || "",
           });
@@ -646,10 +649,12 @@ function App() {
         phone: result.student.phone,
         address: result.student.address,
         language: result.student.language,
-        service_start_date: form.serviceStartDate,
-        service_department: form.serviceDepartment,
-        date_of_birth: form.dateOfBirth,
-        age_group: form.ageGroup,
+        registration_date: result.student.registration_date,
+        service_start_date: result.student.service_start_date,
+        service_department: result.student.service_department,
+        date_of_birth: result.student.date_of_birth,
+        date_of_birth_ec: result.student.date_of_birth_ec,
+        age_group: result.student.age_group,
         student_class: result.student.student_class,
         age: result.student.age,
       });
@@ -927,13 +932,14 @@ function App() {
                   </div>
 
                   <label className="field-label">
-                    {t.serviceStartDate}
+                    {t.serviceStartDate} (E.C.)
                     <input
-                      type="date"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="DD/MM/YYYY (e.g. 15/03/2018)"
                       value={form.serviceStartDate}
-                      max={new Date().toLocaleDateString("en-CA", {
-                        timeZone: "Africa/Addis_Ababa",
-                      })}
+                      maxLength={10}
+                      pattern="[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}"
                       onChange={(e) =>
                         updateForm("serviceStartDate", e.target.value)
                       }
@@ -942,20 +948,20 @@ function App() {
                   </label>
 
                   <label className="field-label">
-  {t.dateOfBirth} (E.C.)
-  <input
-    type="text"
-    inputMode="numeric"
-    placeholder="DD/MM/YYYY (e.g. 15/03/2018)"
-    value={form.dateOfBirth}
-    maxLength={10}
-    pattern="[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}"
-    onChange={(e) =>
-      updateForm("dateOfBirth", e.target.value)
-    }
-    required
-  />
-</label>
+                    {t.dateOfBirth} (E.C.)
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="DD/MM/YYYY (e.g. 15/03/2018)"
+                      value={form.dateOfBirth}
+                      maxLength={10}
+                      pattern="[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}"
+                      onChange={(e) =>
+                        updateForm("dateOfBirth", e.target.value)
+                      }
+                      required
+                    />
+                  </label>
 
                   <label className="field-label">
                     {t.ageGroup}
@@ -1161,6 +1167,13 @@ function App() {
                 <div className="profile-detail">
                   <MapPin size={17} />
                   <span>{studentProfile?.address || form.address}</span>
+                </div>
+
+                <div className="profile-detail">
+                  <span>
+                    {t.registrationDate}:{" "}
+                    {studentProfile?.registration_date || t.notProvided}
+                  </span>
                 </div>
 
                 <div className="profile-detail">
